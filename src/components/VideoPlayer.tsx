@@ -1,0 +1,572 @@
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import Hls from 'hls.js';
+import { AspectRatioMode, Channel, PlayerTrack, StreamTelemetry } from '../types/iptv';
+
+export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'retrying' | 'error';
+
+export interface VideoPlayerHandle {
+  togglePlayPause: () => void;
+  replay: () => void;
+  seekBy: (seconds: number) => void;
+  retry: () => void;
+  setAudioTrack: (trackId: number) => void;
+  setSubtitleTrack: (trackId: number) => void;
+  toggleMute: () => boolean;
+}
+
+interface VideoPlayerProps {
+  channel: Channel | null;
+  aspectRatio: AspectRatioMode;
+  muted?: boolean;
+  compact?: boolean;
+  onStatusChange?: (status: PlaybackStatus, retryAttempt: number, maxRetries: number, errMsg?: string) => void;
+  onTelemetryChange?: (telemetry: StreamTelemetry) => void;
+  onTracksChange?: (audio: PlayerTrack[], subtitles: PlayerTrack[]) => void;
+  onRetryButtonClick?: () => void;
+}
+
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 2200;
+const STALL_TIMEOUT_MS = 14000;
+
+export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>(
+  (
+    {
+      channel,
+      aspectRatio,
+      muted = false,
+      compact = false,
+      onStatusChange,
+      onTelemetryChange,
+      onTracksChange,
+    },
+    ref
+  ) => {
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const hlsRef = useRef<Hls | null>(null);
+    const retryTimerRef = useRef<number | null>(null);
+    const stallTimerRef = useRef<number | null>(null);
+    const retryCountRef = useRef<number>(0);
+
+    const [status, setStatus] = useState<PlaybackStatus>('idle');
+    const [retryAttempt, setRetryAttempt] = useState<number>(0);
+    const [errorDetail, setErrorDetail] = useState<string>('');
+    const [isMutedLocal, setIsMutedLocal] = useState<boolean>(muted);
+    const [reloadToken, setReloadToken] = useState<number>(0);
+
+    const callbacksRef = useRef({ onStatusChange, onTelemetryChange, onTracksChange });
+    callbacksRef.current = { onStatusChange, onTelemetryChange, onTracksChange };
+
+    const updateStatus = useCallback((next: PlaybackStatus, attempt = 0, msg = '') => {
+      setStatus(next);
+      setRetryAttempt(attempt);
+      setErrorDetail(msg);
+      callbacksRef.current.onStatusChange?.(next, attempt, MAX_RETRIES, msg);
+    }, []);
+
+    const clearTimers = useCallback(() => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      if (stallTimerRef.current !== null) {
+        window.clearTimeout(stallTimerRef.current);
+        stallTimerRef.current = null;
+      }
+    }, []);
+
+    const destroyHls = useCallback(() => {
+      if (hlsRef.current) {
+        try {
+          hlsRef.current.destroy();
+        } catch {
+          // ignore cleanup errors
+        }
+        hlsRef.current = null;
+      }
+    }, []);
+
+    const emitTelemetry = useCallback((ch: Channel, hls: Hls | null, video: HTMLVideoElement | null) => {
+      let width = video?.videoWidth || 0;
+      let height = video?.videoHeight || 0;
+      let fps = 0;
+      let bitrateKbps = 0;
+      let audioCodec = 'AAC';
+      let videoCodec = 'H.264';
+      const protocol: StreamTelemetry['protocol'] =
+        ch.format === 'mp4' ? 'MP4' : ch.format === 'ts' ? 'MPEG-TS' : hls ? 'HLS' : 'NATIVE';
+
+      if (hls && hls.levels && hls.levels.length > 0) {
+        const idx = hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel >= 0 ? hls.loadLevel : 0;
+        const lvl = hls.levels[idx];
+        if (lvl) {
+          width = width || lvl.width || 1920;
+          height = height || lvl.height || 1080;
+          fps = lvl.frameRate ? Math.round(lvl.frameRate) : 30;
+          bitrateKbps = lvl.bitrate ? Math.round(lvl.bitrate / 1000) : 0;
+          if (lvl.audioCodec) {
+            audioCodec = lvl.audioCodec.toLowerCase().includes('mp4a')
+              ? 'AAC'
+              : lvl.audioCodec.toUpperCase().slice(0, 8);
+          }
+          if (lvl.videoCodec) {
+            videoCodec = lvl.videoCodec.toLowerCase().includes('avc')
+              ? 'H.264'
+              : lvl.videoCodec.toLowerCase().includes('hvc') || lvl.videoCodec.toLowerCase().includes('hev')
+              ? 'HEVC'
+              : lvl.videoCodec.toUpperCase().slice(0, 8);
+          }
+        }
+      }
+
+      callbacksRef.current.onTelemetryChange?.({
+        protocol,
+        width: width || 1920,
+        height: height || 1080,
+        fps: fps || 30,
+        bitrateKbps,
+        audioCodec,
+        videoCodec,
+      });
+    }, []);
+
+    const emitTracks = useCallback((hls: Hls | null, video: HTMLVideoElement | null) => {
+      const audioTracks: PlayerTrack[] = [];
+      const subtitleTracks: PlayerTrack[] = [{ id: -1, label: 'OFF (DISABLED)', active: true }];
+
+      if (hls) {
+        if (hls.audioTracks && hls.audioTracks.length > 0) {
+          hls.audioTracks.forEach((t, i) => {
+            audioTracks.push({
+              id: i,
+              label: (t.name || t.lang || `AUDIO TRACK ${i + 1}`).toUpperCase(),
+              lang: t.lang,
+              active: hls.audioTrack === i,
+            });
+          });
+        }
+        if (hls.subtitleTracks && hls.subtitleTracks.length > 0) {
+          subtitleTracks[0].active = hls.subtitleTrack === -1;
+          hls.subtitleTracks.forEach((t, i) => {
+            subtitleTracks.push({
+              id: i,
+              label: (t.name || t.lang || `SUBTITLE ${i + 1}`).toUpperCase(),
+              lang: t.lang,
+              active: hls.subtitleTrack === i,
+            });
+          });
+        }
+      }
+
+      if (audioTracks.length === 0) {
+        audioTracks.push({ id: 0, label: 'DEFAULT STEREO (AAC)', lang: 'en', active: true });
+      }
+
+      // Check native HTML5 textTracks if no HLS subtitle tracks found
+      if (subtitleTracks.length === 1 && video && video.textTracks && video.textTracks.length > 0) {
+        for (let i = 0; i < video.textTracks.length; i++) {
+          const tt = video.textTracks[i];
+          const isShowing = tt.mode === 'showing';
+          if (isShowing) subtitleTracks[0].active = false;
+          subtitleTracks.push({
+            id: i,
+            label: (tt.label || tt.language || `CAPTIONS ${i + 1}`).toUpperCase(),
+            lang: tt.language,
+            active: isShowing,
+          });
+        }
+      }
+
+      callbacksRef.current.onTracksChange?.(audioTracks, subtitleTracks);
+    }, []);
+
+    const scheduleRecovery = useCallback(
+      (reason: string) => {
+        clearTimers();
+        const nextAttempt = retryCountRef.current + 1;
+        if (nextAttempt > MAX_RETRIES) {
+          retryCountRef.current = MAX_RETRIES;
+          destroyHls();
+          updateStatus('error', MAX_RETRIES, reason);
+          return;
+        }
+
+        retryCountRef.current = nextAttempt;
+        updateStatus('retrying', nextAttempt, reason);
+
+        retryTimerRef.current = window.setTimeout(() => {
+          setReloadToken((t) => t + 1);
+        }, RETRY_DELAY_MS);
+      },
+      [clearTimers, destroyHls, updateStatus]
+    );
+
+    const attemptAutoPlay = useCallback(async (video: HTMLVideoElement, wantMuted: boolean) => {
+      video.muted = wantMuted;
+      try {
+        await video.play();
+        setIsMutedLocal(video.muted);
+      } catch {
+        // Browsers & webOS sometimes enforce muted autoplay until user interaction
+        try {
+          video.muted = true;
+          setIsMutedLocal(true);
+          await video.play();
+        } catch {
+          // Wait for manual OK press
+        }
+      }
+    }, []);
+
+    useEffect(() => {
+      setIsMutedLocal(muted);
+      if (videoRef.current) {
+        videoRef.current.muted = muted;
+      }
+    }, [muted]);
+
+    // Reset retry counter when channel changes
+    useEffect(() => {
+      retryCountRef.current = 0;
+    }, [channel?.id]);
+
+    // Main playback lifecycle effect
+    useEffect(() => {
+      const video = videoRef.current;
+      clearTimers();
+      destroyHls();
+
+      if (!video || !channel) {
+        updateStatus('idle', 0, '');
+        return;
+      }
+
+      let cancelled = false;
+      updateStatus(retryCountRef.current > 0 ? 'retrying' : 'loading', retryCountRef.current, '');
+
+      // Watchdog for stalled/unreachable streams
+      const armStallWatchdog = () => {
+        if (stallTimerRef.current !== null) window.clearTimeout(stallTimerRef.current);
+        stallTimerRef.current = window.setTimeout(() => {
+          if (!cancelled && video.paused === false && video.readyState < 3) {
+            scheduleRecovery('STREAM STALLED — BUFFER TIMEOUT');
+          }
+        }, STALL_TIMEOUT_MS);
+      };
+      armStallWatchdog();
+
+      const onPlaying = () => {
+        if (cancelled) return;
+        clearTimers();
+        retryCountRef.current = 0;
+        updateStatus('playing', 0, '');
+        emitTelemetry(channel, hlsRef.current, video);
+        emitTracks(hlsRef.current, video);
+      };
+
+      const onPause = () => {
+        if (!cancelled && !video.ended && status !== 'error' && status !== 'retrying') {
+          updateStatus('paused', 0, '');
+        }
+      };
+
+      const onEnded = () => {
+        if (!cancelled) {
+          clearTimers();
+          updateStatus('ended', 0, '');
+        }
+      };
+
+      const onWaiting = () => {
+        if (!cancelled) {
+          armStallWatchdog();
+        }
+      };
+
+      const onVideoError = () => {
+        if (cancelled) return;
+        // Let hls.js handle its own fatal errors if active
+        if (hlsRef.current) return;
+        scheduleRecovery('MEDIA DECODE OR CORS FAILURE');
+      };
+
+      video.addEventListener('playing', onPlaying);
+      video.addEventListener('pause', onPause);
+      video.addEventListener('ended', onEnded);
+      video.addEventListener('waiting', onWaiting);
+      video.addEventListener('error', onVideoError);
+
+      const useHlsJs =
+        (channel.format === 'hls' || channel.format === 'ts' || channel.url.includes('.m3u8')) &&
+        Hls.isSupported();
+
+      if (useHlsJs) {
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          backBufferLength: 20,
+          maxBufferLength: 30,
+          manifestLoadingMaxRetry: 1,
+          manifestLoadingTimeOut: 9000,
+          levelLoadingMaxRetry: 1,
+          fragLoadingMaxRetry: 2,
+        });
+        hlsRef.current = hls;
+
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (cancelled) return;
+          emitTelemetry(channel, hls, video);
+          emitTracks(hls, video);
+          attemptAutoPlay(video, isMutedLocal);
+        });
+
+        hls.on(Hls.Events.LEVEL_SWITCHED, () => {
+          if (!cancelled) emitTelemetry(channel, hls, video);
+        });
+
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+          if (!cancelled) emitTracks(hls, video);
+        });
+
+        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+          if (!cancelled) emitTracks(hls, video);
+        });
+
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (cancelled || !data.fatal) return;
+
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCountRef.current < 1) {
+            retryCountRef.current = 1;
+            updateStatus('retrying', 1, 'RECOVERING MEDIA PIPELINE');
+            hls.recoverMediaError();
+            return;
+          }
+
+          const errLabel =
+            data.type === Hls.ErrorTypes.NETWORK_ERROR
+              ? `NETWORK / CORS ERROR (${data.details})`
+              : `PLAYBACK FAULT (${data.details})`;
+          destroyHls();
+          scheduleRecovery(errLabel);
+        });
+
+        hls.loadSource(channel.url);
+        hls.attachMedia(video);
+      } else {
+        // Native HTML5 <video> fallback (webOS native AVPlay HLS, Safari HLS, direct MP4/TS)
+        video.src = channel.url;
+        video.load();
+        attemptAutoPlay(video, isMutedLocal);
+      }
+
+      return () => {
+        cancelled = true;
+        clearTimers();
+        video.removeEventListener('playing', onPlaying);
+        video.removeEventListener('pause', onPause);
+        video.removeEventListener('ended', onEnded);
+        video.removeEventListener('waiting', onWaiting);
+        video.removeEventListener('error', onVideoError);
+        destroyHls();
+        video.removeAttribute('src');
+        video.load();
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [channel?.id, channel?.url, reloadToken]);
+
+    useImperativeHandle(ref, () => ({
+      togglePlayPause: () => {
+        const video = videoRef.current;
+        if (!video) return;
+        if (video.ended) {
+          video.currentTime = 0;
+          video.play().catch(() => {});
+          return;
+        }
+        if (video.paused) {
+          video.play().catch(() => {});
+        } else {
+          video.pause();
+        }
+      },
+      replay: () => {
+        const video = videoRef.current;
+        if (!video) return;
+        video.currentTime = 0;
+        video.play().catch(() => {});
+      },
+      seekBy: (seconds: number) => {
+        const video = videoRef.current;
+        if (!video || !isFinite(video.duration) || video.duration <= 0) return;
+        video.currentTime = Math.max(0, Math.min(video.duration - 0.5, video.currentTime + seconds));
+      },
+      retry: () => {
+        retryCountRef.current = 0;
+        clearTimers();
+        setReloadToken((t) => t + 1);
+      },
+      setAudioTrack: (trackId: number) => {
+        if (hlsRef.current && hlsRef.current.audioTracks.length > trackId) {
+          hlsRef.current.audioTrack = trackId;
+          emitTracks(hlsRef.current, videoRef.current);
+        }
+      },
+      setSubtitleTrack: (trackId: number) => {
+        if (hlsRef.current && hlsRef.current.subtitleTracks.length > 0) {
+          hlsRef.current.subtitleTrack = trackId;
+          emitTracks(hlsRef.current, videoRef.current);
+        } else if (videoRef.current && videoRef.current.textTracks) {
+          const tts = videoRef.current.textTracks;
+          for (let i = 0; i < tts.length; i++) {
+            tts[i].mode = i === trackId ? 'showing' : 'hidden';
+          }
+          emitTracks(null, videoRef.current);
+        }
+      },
+      toggleMute: () => {
+        const video = videoRef.current;
+        if (!video) return false;
+        video.muted = !video.muted;
+        setIsMutedLocal(video.muted);
+        return video.muted;
+      },
+    }));
+
+    const aspectClass =
+      aspectRatio === 'fill'
+        ? 'w-full h-full object-cover'
+        : aspectRatio === '4:3'
+        ? 'h-full aspect-[4/3] mx-auto object-fill'
+        : aspectRatio === 'original'
+        ? 'max-w-full max-h-full object-none'
+        : 'w-full h-full object-contain';
+
+    return (
+      <div className="relative w-full h-full bg-black overflow-hidden flex items-center justify-center">
+        <video
+          ref={videoRef}
+          playsInline
+          autoPlay
+          muted={isMutedLocal}
+          className={aspectClass}
+        />
+
+        {/* Loading Overlay */}
+        {status === 'loading' && channel && (
+          <div className="absolute inset-0 bg-obsidian/90 flex flex-col items-center justify-center p-6 pointer-events-none">
+            <div className="border-4 border-volt bg-obsidian px-6 py-4 shadow-brutal-volt text-center">
+              <div className="font-tv-mono text-volt font-bold tracking-widest text-sm md:text-base">
+                TUNING CH {String(channel.number).padStart(3, '0')} // {channel.format.toUpperCase()}
+              </div>
+              <div className="font-tv-display text-paper text-lg md:text-2xl mt-1">
+                {channel.name}
+              </div>
+              <div className="mt-3 w-56 h-3 border-2 border-paper bg-panel mx-auto overflow-hidden">
+                <div className="h-full w-1/2 bg-volt animate-pulse" />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Brutalist Signal Lost / Auto-Retry Overlay */}
+        {(status === 'retrying' || status === 'error') && channel && (
+          <div className="absolute inset-0 signal-lost-pattern flex flex-col items-center justify-center p-6 z-10">
+            <div className="w-full max-w-xl bg-obsidian border-4 border-coral shadow-brutal-coral">
+              <div className="h-3 w-full hazard-stripe-coral border-b-2 border-ink" />
+              <div className={compact ? 'p-4' : 'p-6'}>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="bg-coral text-ink font-tv-mono font-extrabold px-2 py-0.5 text-xs md:text-sm">
+                    {status === 'retrying' ? 'AUTO-RECOVERY ACTIVE' : 'NO CARRIER'}
+                  </span>
+                  <span className="font-tv-mono text-muted text-xs md:text-sm">
+                    CH {String(channel.number).padStart(3, '0')}
+                  </span>
+                </div>
+
+                <div
+                  className={`font-tv-display text-paper mt-3 leading-tight ${
+                    compact ? 'text-xl' : 'text-3xl'
+                  }`}
+                >
+                  {status === 'retrying'
+                    ? `SIGNAL LOST — RETRYING (${retryAttempt}/${MAX_RETRIES})`
+                    : `SIGNAL LOST — STREAM OFFLINE (${MAX_RETRIES}/${MAX_RETRIES})`}
+                </div>
+
+                {errorDetail && (
+                  <div className="font-tv-mono text-coral text-xs md:text-sm mt-2 truncate">
+                    ERR: {errorDetail}
+                  </div>
+                )}
+
+                <div className="mt-4 flex items-center gap-3">
+                  <div className="flex-1 h-3 border-2 border-paper bg-panel">
+                    <div
+                      className="h-full bg-coral transition-all"
+                      style={{ width: `${(retryAttempt / MAX_RETRIES) * 100}%` }}
+                    />
+                  </div>
+                  <span className="font-tv-mono text-paper text-xs font-bold">
+                    {retryAttempt}/{MAX_RETRIES}
+                  </span>
+                </div>
+
+                {status === 'error' && !compact && (
+                  <div className="mt-4 font-tv-mono text-muted text-sm">
+                    PRESS [CH+/CH-] TO ZAP OR [OK] TO RETRY STREAM
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Playback Completed / Replay Overlay (LG QA Item 46) */}
+        {status === 'ended' && channel && (
+          <div className="absolute inset-0 bg-obsidian/90 flex flex-col items-center justify-center p-6 z-20">
+            <div className="border-4 border-volt bg-obsidian px-8 py-6 shadow-brutal-volt text-center">
+              <div className="font-tv-mono text-volt font-bold text-sm tracking-widest">
+                PLAYBACK COMPLETE // CH {String(channel.number).padStart(3, '0')}
+              </div>
+              <div className="font-tv-display text-paper text-2xl md:text-3xl mt-1">
+                {channel.name}
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (videoRef.current) {
+                    videoRef.current.currentTime = 0;
+                    videoRef.current.play().catch(() => {});
+                  }
+                }}
+                className="mt-5 bg-volt text-ink border-[3px] border-paper px-6 py-2.5 font-tv-display text-base shadow-brutal cursor-pointer hover:bg-paper"
+              >
+                ↻ REPLAY CONTENT
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Muted indicator badge if autoplay required mute */}
+        {status === 'playing' && isMutedLocal && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (videoRef.current) {
+                videoRef.current.muted = false;
+                setIsMutedLocal(false);
+              }
+            }}
+            className="absolute top-3 right-3 z-20 bg-obsidian border-2 border-volt text-volt font-tv-mono font-bold text-xs px-3 py-1 shadow-brutal-sm hover:bg-volt hover:text-ink"
+          >
+            MUTED // CLICK TO UNMUTE
+          </button>
+        )}
+      </div>
+    );
+  }
+);
+
+VideoPlayer.displayName = 'VideoPlayer';

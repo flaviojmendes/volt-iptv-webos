@@ -1,0 +1,86 @@
+export type StreamFormat = 'hls' | 'ts' | 'mp4' | 'unknown';
+export type ContentKind = 'live' | 'movie' | 'series';
+export type AspectRatioMode = '16:9' | 'fill' | '4:3' | 'original';
+export type AppView = 'onboarding' | 'live' | 'epg' | 'search';
+
+export interface Channel {
+  id: string;
+  number: number;
+  name: string;
+  url: string;
+  logo?: string;
+  group: string;
+  tvgId?: string;
+  tvgName?: string;
+  kind: ContentKind;
+  format: StreamFormat;
+  resolution?: string;
+  country?: string;
+  language?: string;
+  year?: string;
+  description?: string;
+}
+
+export interface EpgProgram {
+  id: string;
+  channelId: string;
+  title: string;
+  description: string;
+  category: string;
+  start: number; // Unix ms
+  end: number;   // Unix ms
+  rating?: string;
+}
+
+export type PlaylistSourceType = 'm3u_url' | 'm3u_text' | 'xtream' | 'demo' | 'stress_test';
+
+export interface PlaylistMeta {
+  id: string;
+  name: string;
+  sourceType: PlaylistSourceType;
+  url?: string;
+  xtreamServer?: string;
+  xtreamUsername?: string;
+  xtreamPassword?: string;
+  channelCount: number;
+  updatedAt: number;
+}
+
+export interface WatchHistoryEntry {
+  channelId: string;
+  playlistId: string;
+  lastWatchedAt: number;
+}
+
+export interface PlayerTrack {
+  id: number;
+  label: string;
+  lang?: string;
+  active: boolean;
+}
+
+export interface StreamTelemetry {
+  protocol: 'HLS' | 'MPEG-TS' | 'MP4' | 'NATIVE';
+  width: number;
+  height: number;
+  fps: number;
+  bitrateKbps: number;
+  audioCodec: string;
+  videoCodec: string;
+}
+
+export interface AppSettings {
+  autoPlayPreview: boolean;
+  previewDelayMs: number;
+  osdTimeoutMs: number;
+  aspectRatio: AspectRatioMode;
+  activePlaylistId: string | null;
+  lastChannelId: string | null;
+}
+
+export interface XtreamCredentials {
+  serverUrl: string;
+  username: string;
+  password: string;
+  playlistName?: string;
+}

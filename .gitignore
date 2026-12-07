@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Build & packaging outputs
+dist/
+build/
+release/*.ipk
+
+# Vercel & local env
+.vercel/
+.env
+.env.local
+.env.*.local
+
+# OS & editor artifacts
+.DS_Store
+*.log

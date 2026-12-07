@@ -1,0 +1,17 @@
+{
+  "id": "com.volt.iptv.player",
+  "version": "1.0.0",
+  "vendor": "VOLT TV Systems",
+  "type": "web",
+  "main": "index.html",
+  "title": "VOLT // IPTV",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "iconColor": "#0D0D0D",
+  "bgColor": "#0D0D0D",
+  "splashBackground": "splash.png",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": false,
+  "requiredACG": []
+}

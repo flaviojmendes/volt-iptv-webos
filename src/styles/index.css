@@ -1,0 +1,206 @@
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Hard Reset — Enforce 0px border-radius & TV viewport lock */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0px !important;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #0D0D0D;
+  background-color: var(--color-canvas);
+  color: #F4F4F0;
+  color: var(--color-paper);
+  font-family: 'Space Grotesk', Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Suppress default browser focus outline; spatial engine renders Neo-Brutalist focus */
+*:focus {
+  outline: none;
+}
+
+/* Custom Neo-Brutalist Scrollbars (for Magic Remote wheel scrolling) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: #0D0D0D;
+  border-left: 2px solid #333330;
+}
+::-webkit-scrollbar-thumb {
+  background: #F4F4F0;
+  border: 2px solid #0D0D0D;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #CCFF00;
+}
+
+/* ==========================================================================
+   NEO-BRUTALIST PRIMITIVE CLASSES (Chromium 53+ Safe)
+   ========================================================================== */
+
+.brutal-panel {
+  background-color: #1A1A1A;
+  background-color: var(--color-panel);
+  border: 3px solid #F4F4F0;
+  box-shadow: 6px 6px 0px #000000;
+}
+
+.brutal-panel-dark {
+  background-color: #0D0D0D;
+  border: 3px solid #F4F4F0;
+  box-shadow: 6px 6px 0px #000000;
+}
+
+.brutal-panel-muted {
+  background-color: #141414;
+  border: 2px solid #3A3A36;
+}
+
+/* Unmistakable Spatial Focus State:
+   - Translates (-4px, -4px)
+   - Solid #CCFF00 surface with #000000 ink (default variant)
+   - Or thick 4px #CCFF00 frame with hard 8px #CCFF00 shadow (frame variant) */
+.tv-focusable {
+  position: relative;
+  transition: transform 90ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 90ms linear,
+    border-color 90ms linear,
+    box-shadow 90ms linear,
+    color 90ms linear;
+  cursor: pointer;
+  will-change: transform;
+}
+
+.tv-focusable[data-focused='true'] {
+  background-color: #CCFF00 !important;
+  color: #000000 !important;
+  border-color: #000000 !important;
+  transform: translate(-4px, -4px);
+  box-shadow: 8px 8px 0px #000000, 0 0 0 3px #CCFF00 !important;
+  z-index: 20;
+}
+
+/* Ensure child text inherits ink contrast when parent is volt-focused */
+.tv-focusable[data-focused='true'] .focus-ink {
+  color: #000000 !important;
+}
+
+.tv-focusable[data-focused='true'] .focus-badge-invert {
+  background-color: #000000 !important;
+  color: #CCFF00 !important;
+  border-color: #000000 !important;
+}
+
+.tv-focusable[data-focused='true'] .focus-progress-track {
+  background-color: rgba(0, 0, 0, 0.25) !important;
+  border-color: #000000 !important;
+}
+
+.tv-focusable[data-focused='true'] .focus-progress-fill {
+  background-color: #000000 !important;
+}
+
+/* Frame-only focus variant (for video previews, text inputs, EPG blocks) */
+.tv-focusable-frame {
+  position: relative;
+  transition: transform 90ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 90ms linear,
+    box-shadow 90ms linear;
+  cursor: pointer;
+  will-change: transform;
+}
+
+.tv-focusable-frame[data-focused='true'] {
+  border: 4px solid #CCFF00 !important;
+  transform: translate(-4px, -4px);
+  box-shadow: 8px 8px 0px #CCFF00 !important;
+  z-index: 20;
+}
+
+/* Brutalist Typography Helpers */
+.font-tv-display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.font-tv-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural grid background (OLED-safe dark) */
+.brutal-grid-bg {
+  background-color: #0D0D0D;
+  background-image:
+    linear-gradient(to right, rgba(244, 244, 240, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 244, 240, 0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Subtle scanline noise overlay for dead/retrying video signal */
+.signal-lost-pattern {
+  background-color: #0D0D0D;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(255, 51, 102, 0.12) 0px,
+    rgba(255, 51, 102, 0.12) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+/* Diagonal hazard stripe accent for errors/live alerts */
+.hazard-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #CCFF00,
+    #CCFF00 10px,
+    #000000 10px,
+    #000000 20px
+  );
+}
+
+.hazard-stripe-coral {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #FF3366,
+    #FF3366 10px,
+    #000000 10px,
+    #000000 20px
+  );
+}
+
+/* Hard blink animation for LIVE badge */
+@keyframes hard-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.2; }
+}
+.animate-hard-blink {
+  animation: hard-blink 1.2s steps(1, end) infinite;
+}
