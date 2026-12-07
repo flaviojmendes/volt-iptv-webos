@@ -1,9 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlaylistMeta, XtreamCredentials } from '../types/iptv';
 import { BrutalButton } from '../components/BrutalUI';
 import { useFocusable } from '../navigation/SpatialNavigation';
 import { buildQrMatrix } from '../utils/qrCode';
-import { getCompanionBaseUrl } from '../config/companion';
+import {
+  getCompanionBaseUrl,
+  getLastSyncedRevision,
+  getOrCreateTvDeviceCode,
+  resetTvDeviceCode,
+  setLastSyncedRevision,
+} from '../config/companion';
 import { SAMPLE_M3U_TEXT } from '../data/demoStreams';
 
 interface OnboardingViewProps {
@@ -65,15 +71,6 @@ const BrutalTextInput: React.FC<FocusInputProps> = ({
   );
 };
 
-function generatePairCode(): string {
-  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-  let suffix = '';
-  for (let i = 0; i < 4; i++) {
-    suffix += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return `TV-${suffix}`;
-}
-
 export const OnboardingView: React.FC<OnboardingViewProps> = ({
   playlists,
   activePlaylistId,
@@ -96,76 +93,91 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [xtUser, setXtUser] = useState('');
   const [xtPass, setXtPass] = useState('');
 
-  const [pairCode, setPairCode] = useState<string>(() => generatePairCode());
+  const [pairCode, setPairCode] = useState<string>(() => getOrCreateTvDeviceCode());
   const companionBaseUrl = useMemo(() => getCompanionBaseUrl(), []);
-  const companionUrl = `${companionBaseUrl}/pair?code=${pairCode}`;
+  const companionUrl = `${companionBaseUrl}/?code=${pairCode}`;
   const qrMatrix = useMemo(() => buildQrMatrix(companionUrl), [companionUrl]);
 
   const [relayState, setRelayState] = useState<'listening' | 'receiving' | 'offline'>('listening');
+  const [syncedCount, setSyncedCount] = useState<number>(0);
 
   const handlersRef = useRef({ onImportM3UUrl, onImportM3UText, onImportXtream });
   handlersRef.current = { onImportM3UUrl, onImportM3UText, onImportXtream };
 
-  // Poll the hosted companion relay every 2.5s for playlists pushed from phone/laptop
-  useEffect(() => {
-    let active = true;
-    const poll = async () => {
+  const syncWithCloud = useCallback(
+    async (forceLatest = false) => {
       try {
         const res = await fetch(
-          `${companionBaseUrl}/api/pair?code=${encodeURIComponent(pairCode)}`,
+          `${companionBaseUrl}/api/tv?code=${encodeURIComponent(pairCode)}&role=tv`,
           { cache: 'no-store' }
         );
-        if (!active) return;
         if (!res.ok) {
           setRelayState('offline');
           return;
         }
         const data = (await res.json()) as {
-          status?: string;
-          payload?: {
-            type: 'm3u_url' | 'm3u_text' | 'xtream';
-            name?: string;
-            url?: string;
-            text?: string;
-            serverUrl?: string;
-            username?: string;
-            password?: string;
+          device?: {
+            revision: number;
+            playlists: Array<{
+              id: string;
+              type: 'm3u_url' | 'm3u_text' | 'xtream';
+              name: string;
+              url?: string;
+              text?: string;
+              serverUrl?: string;
+              username?: string;
+              password?: string;
+            }>;
           };
         };
 
-        if (!active) return;
-        if (data.status === 'ready' && data.payload) {
+        const dev = data.device;
+        if (!dev) {
+          setRelayState('listening');
+          return;
+        }
+
+        setSyncedCount(dev.playlists.length);
+        const lastRev = getLastSyncedRevision();
+        const shouldImport =
+          dev.playlists.length > 0 && (forceLatest || dev.revision > lastRev);
+
+        if (shouldImport) {
           setRelayState('receiving');
-          const p = data.payload;
-          if (p.type === 'm3u_url' && p.url) {
-            handlersRef.current.onImportM3UUrl(p.url, p.name || `PHONE (${pairCode})`);
-          } else if (p.type === 'm3u_text' && p.text) {
-            handlersRef.current.onImportM3UText(p.text, p.name || `PHONE FILE (${pairCode})`);
-          } else if (p.type === 'xtream' && p.serverUrl && p.username && p.password) {
+          setLastSyncedRevision(dev.revision);
+          const newest = dev.playlists[0];
+          if (newest.type === 'm3u_url' && newest.url) {
+            handlersRef.current.onImportM3UUrl(newest.url, newest.name);
+          } else if (newest.type === 'm3u_text' && newest.text) {
+            handlersRef.current.onImportM3UText(newest.text, newest.name);
+          } else if (
+            newest.type === 'xtream' &&
+            newest.serverUrl &&
+            newest.username &&
+            newest.password
+          ) {
             handlersRef.current.onImportXtream({
-              serverUrl: p.serverUrl,
-              username: p.username,
-              password: p.password,
-              playlistName: p.name,
+              serverUrl: newest.serverUrl,
+              username: newest.username,
+              password: newest.password,
+              playlistName: newest.name,
             });
           }
-          setPairCode(generatePairCode());
-          setRelayState('listening');
-        } else {
-          setRelayState('listening');
         }
+        setRelayState('listening');
       } catch {
-        if (active) setRelayState('offline');
+        setRelayState('offline');
       }
-    };
+    },
+    [companionBaseUrl, pairCode]
+  );
 
-    poll();
-    const timer = window.setInterval(poll, 2500);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [companionBaseUrl, pairCode]);
+  // Poll persistent TV Device record every 3 seconds while on Playlist Manager
+  useEffect(() => {
+    syncWithCloud(false);
+    const timer = window.setInterval(() => syncWithCloud(false), 3000);
+    return () => window.clearInterval(timer);
+  }, [syncWithCloud]);
 
   return (
     <div className="w-full h-full overflow-y-auto brutal-grid-bg p-4 md:p-5">
@@ -520,28 +532,22 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             {/* Companion Utility Controls */}
             <div className="mt-4 pt-3 border-t-[3px] border-gridline shrink-0 grid grid-cols-2 gap-2.5">
               <BrutalButton
+                focusId="onboard-sync-now"
+                variant="volt"
+                disabled={loading}
+                onPress={() => syncWithCloud(true)}
+                className="py-2.5 justify-center text-xs md:text-sm"
+              >
+                ↻ SYNC NOW {syncedCount > 0 ? `(${syncedCount})` : ''}
+              </BrutalButton>
+              <BrutalButton
                 focusId="onboard-new-code"
                 variant="dark"
                 disabled={loading}
-                onPress={() => setPairCode(generatePairCode())}
+                onPress={() => setPairCode(resetTvDeviceCode())}
                 className="py-2.5 justify-center text-xs md:text-sm"
               >
-                ↻ NEW PAIRING CODE
-              </BrutalButton>
-              <BrutalButton
-                focusId="onboard-open-companion"
-                variant="default"
-                disabled={loading}
-                onPress={() => {
-                  if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
-                    window.open(companionUrl, '_blank', 'noopener,noreferrer');
-                  } else {
-                    onImportM3UText(SAMPLE_M3U_TEXT, `DEMO PUSH (${pairCode})`);
-                  }
-                }}
-                className="py-2.5 justify-center text-xs md:text-sm"
-              >
-                📲 OPEN PAIR PAGE
+                ↻ RESET TV CODE
               </BrutalButton>
             </div>
           </div>

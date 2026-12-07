@@ -1,17 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build:web",
   "outputDirectory": "dist",
   "rewrites": [
-    {
-      "source": "/pair/assets/:path*",
-      "destination": "/assets/:path*"
-    },
-    {
-      "source": "/pair/webOSTV-shim.js",
-      "destination": "/webOSTV-shim.js"
-    },
     {
       "source": "/pair",
       "destination": "/index.html"
@@ -26,7 +18,7 @@
       "source": "/api/(.*)",
       "headers": [
         { "key": "Access-Control-Allow-Origin", "value": "*" },
-        { "key": "Access-Control-Allow-Methods", "value": "GET, POST, OPTIONS" },
+        { "key": "Access-Control-Allow-Methods", "value": "GET, POST, DELETE, OPTIONS" },
         { "key": "Access-Control-Allow-Headers", "value": "Content-Type" },
         { "key": "Cache-Control", "value": "no-store, max-age=0" }
       ]

@@ -2,23 +2,26 @@ import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import legacy from '@vitejs/plugin-legacy';
 
+const IS_WEB_SYNC_BUILD = process.env.VITE_APP_MODE === 'web';
+
 /**
- * LG webOS TV `file://` Boot & CORS Safety Plugin
- * 1. Strips `crossorigin` from local `./assets/` tags (Chromium on webOS rejects CORS on file://).
- * 2. Injects a classic non-module bootstrapper for `file://` so webOS 5–26 (Chromium 68–120+)
- *    never stalls on ES module `file://` CORS and boots the SystemJS legacy bundle reliably.
+ * LG webOS TV `file://` Boot & CORS Safety Plugin (TV `.ipk` builds only)
  */
 function webosFileProtocolPlugin(): Plugin {
   return {
     name: 'webos-file-protocol-fix',
     enforce: 'post',
     transformIndexHtml(html) {
-      // Remove crossorigin from local asset scripts & stylesheets (keep external font preconnects intact)
       let out = html
-        .replace(/(<(?:script|link)[^>]*?)\s+crossorigin(?:="[^"]*")?([^>]*?(?:src|href)="\.\/assets\/)/g, '$1$2')
-        .replace(/(<(?:script|link)[^>]*?(?:src|href)="\.\/assets\/[^>]*?)\s+crossorigin(?:="[^"]*")?/g, '$1');
+        .replace(
+          /(<(?:script|link)[^>]*?)\s+crossorigin(?:="[^"]*")?([^>]*?(?:src|href)="\.\/assets\/)/g,
+          '$1$2'
+        )
+        .replace(
+          /(<(?:script|link)[^>]*?(?:src|href)="\.\/assets\/[^>]*?)\s+crossorigin(?:="[^"]*")?/g,
+          '$1'
+        );
 
-      // Inject classic file:// fallback loader right before </body>
       const fileBootScript = `
     <script>
       (function () {
@@ -46,18 +49,36 @@ function webosFileProtocolPlugin(): Plugin {
 }
 
 /**
- * Local Dev Middleware for `/api/pair` so phone companion pairing works during `npm run dev`
- * identically to the deployed Vercel Function (`api/pair.ts`).
+ * Swap entry script in index.html to `/src/main-web.tsx` when building the
+ * dedicated Vercel Sync Portal (`VITE_APP_MODE=web`).
  */
-function localPairApiDevPlugin(): Plugin {
-  const devStore = new Map<string, { payload: any; expiresAt: number }>();
+function webSyncEntryPlugin(): Plugin {
+  return {
+    name: 'web-sync-entry-swap',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        return html
+          .replace(/<title>.*?<\/title>/, '<title>VOLT // LG TV PLAYLIST SYNC</title>')
+          .replace('<script src="./webOSTV-shim.js"></script>', '')
+          .replace('/src/main.tsx', '/src/main-web.tsx');
+      },
+    },
+  };
+}
+
+/**
+ * Local Dev Middleware for `/api/tv` so local TV + Phone Sync testing works without Vercel CLI.
+ */
+function localSyncApiDevPlugin(): Plugin {
+  const devDevices = new Map<string, any>();
 
   return {
-    name: 'local-pair-api-dev',
+    name: 'local-sync-api-dev',
     configureServer(server) {
-      server.middlewares.use('/api/pair', (req, res) => {
+      server.middlewares.use('/api/tv', (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
@@ -67,41 +88,100 @@ function localPairApiDevPlugin(): Plugin {
           return;
         }
 
+        const url = new URL(req.url || '', 'http://localhost');
+        const queryCode = (url.searchParams.get('code') || '').trim().toUpperCase();
+
         if (req.method === 'GET') {
-          const url = new URL(req.url || '', 'http://localhost');
-          const code = (url.searchParams.get('code') || '').trim().toUpperCase();
-          const entry = devStore.get(code);
-          if (entry && entry.expiresAt > Date.now()) {
-            devStore.delete(code);
-            res.end(JSON.stringify({ status: 'ready', code, payload: entry.payload }));
-          } else {
-            res.end(JSON.stringify({ status: 'waiting', code }));
+          const role = url.searchParams.get('role') || 'web';
+          let record = devDevices.get(queryCode);
+          if (role === 'tv' && queryCode) {
+            if (!record) {
+              record = {
+                code: queryCode,
+                label: `LG TV (${queryCode})`,
+                revision: 0,
+                tvLastSeenAt: Date.now(),
+                updatedAt: Date.now(),
+                playlists: [],
+              };
+            } else {
+              record.tvLastSeenAt = Date.now();
+            }
+            devDevices.set(queryCode, record);
           }
+          res.end(
+            JSON.stringify({
+              storageMode: 'runtime-cache',
+              found: Boolean(record),
+              device: record || {
+                code: queryCode,
+                label: `LG TV (${queryCode})`,
+                revision: 0,
+                tvLastSeenAt: null,
+                updatedAt: Date.now(),
+                playlists: [],
+              },
+            })
+          );
+          return;
+        }
+
+        if (req.method === 'DELETE') {
+          const playlistId = url.searchParams.get('playlistId');
+          const record = devDevices.get(queryCode);
+          if (record) {
+            record.playlists =
+              playlistId && playlistId !== 'all'
+                ? record.playlists.filter((p: any) => p.id !== playlistId)
+                : [];
+            record.revision += 1;
+            record.updatedAt = Date.now();
+            devDevices.set(queryCode, record);
+          }
+          res.end(JSON.stringify({ storageMode: 'runtime-cache', device: record }));
           return;
         }
 
         if (req.method === 'POST') {
           let raw = '';
-          req.on('data', (chunk) => {
-            raw += chunk;
-          });
+          req.on('data', (c) => (raw += c));
           req.on('end', () => {
             try {
               const body = JSON.parse(raw);
               const code = String(body.code || '').trim().toUpperCase();
-              if (!code || code.length < 4) {
-                res.statusCode = 400;
-                res.end(JSON.stringify({ error: 'Invalid pairing code' }));
+              const existing = devDevices.get(code) || {
+                code,
+                label: `LG TV (${code})`,
+                revision: 0,
+                tvLastSeenAt: null,
+                updatedAt: Date.now(),
+                playlists: [],
+              };
+              if (body.action === 'rename') {
+                existing.label = String(body.label || existing.label);
+                devDevices.set(code, existing);
+                res.end(JSON.stringify({ storageMode: 'runtime-cache', device: existing }));
                 return;
               }
-              devStore.set(code, {
-                payload: { ...body, createdAt: Date.now() },
-                expiresAt: Date.now() + 600_000,
-              });
-              res.end(JSON.stringify({ status: 'queued', code, expiresInSeconds: 600 }));
+              const added = {
+                id: `sync-${Date.now()}`,
+                type: body.type,
+                name: body.name || 'SYNCED PLAYLIST',
+                url: body.url,
+                text: body.text,
+                serverUrl: body.serverUrl,
+                username: body.username,
+                password: body.password,
+                createdAt: Date.now(),
+              };
+              existing.playlists = [added, ...existing.playlists].slice(0, 15);
+              existing.revision += 1;
+              existing.updatedAt = Date.now();
+              devDevices.set(code, existing);
+              res.end(JSON.stringify({ storageMode: 'runtime-cache', device: existing, added }));
             } catch {
               res.statusCode = 400;
-              res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+              res.end(JSON.stringify({ error: 'Invalid JSON body' }));
             }
           });
           return;
@@ -114,32 +194,28 @@ function localPairApiDevPlugin(): Plugin {
   };
 }
 
-// Configured for LG webOS 4.0+ (Chromium 53 baseline) forward-compatible through webOS 26.
-// Uses relative asset paths (base: './') so packaged IPK bundles load cleanly via file://.
 export default defineConfig({
-  base: './',
-  plugins: [
-    localPairApiDevPlugin(),
-    react(),
-    legacy({
-      targets: ['chrome >= 53'],
-      additionalLegacyPolyfills: ['regenerator-runtime/runtime'],
-      renderLegacyChunks: true,
-      modernPolyfills: true,
-    }),
-    webosFileProtocolPlugin(),
-  ],
+  base: IS_WEB_SYNC_BUILD ? '/' : './',
+  publicDir: IS_WEB_SYNC_BUILD ? false : 'public',
+  plugins: IS_WEB_SYNC_BUILD
+    ? [react(), webSyncEntryPlugin()]
+    : [
+        localSyncApiDevPlugin(),
+        react(),
+        legacy({
+          targets: ['chrome >= 53'],
+          additionalLegacyPolyfills: ['regenerator-runtime/runtime'],
+          renderLegacyChunks: true,
+          modernPolyfills: true,
+        }),
+        webosFileProtocolPlugin(),
+      ],
   build: {
     outDir: 'dist',
     assetsDir: 'assets',
     sourcemap: false,
-    cssTarget: 'chrome53',
+    cssTarget: IS_WEB_SYNC_BUILD ? 'es2020' : 'chrome53',
     minify: 'terser',
-    terserOptions: {
-      compress: {
-        drop_console: false,
-      },
-    },
   },
   server: {
     port: 5173,

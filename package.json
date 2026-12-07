@@ -5,13 +5,17 @@
   "description": "Neo-Brutalist 10-Foot IPTV Player for LG webOS Smart TVs (webOS 4.0+ / Chromium 53+)",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "dev:web": "VITE_APP_MODE=web vite --host",
+    "build": "npm run build:tv",
+    "build:web": "tsc --noEmit && VITE_APP_MODE=web vite build",
+    "build:tv": "tsc --noEmit && VITE_APP_MODE=tv vite build",
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs",
-    "package:webos": "npm run build && mkdir -p release && npx ares-package dist -o release"
+    "package:webos": "npm run build:tv && mkdir -p release && npx ares-package dist -o release"
   },
   "dependencies": {
+    "@upstash/redis": "^1.41.1",
     "@vercel/functions": "^3.12.2",
     "hls.js": "^1.5.17",
     "qrcode": "^1.5.4",
