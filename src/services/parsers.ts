@@ -120,6 +120,27 @@ function normalizeGroupName(raw: string | undefined): string {
 }
 
 /**
+ * Xtream Codes / IPTV servers omit `group-title` categories when `type=m3u` is passed,
+ * and return full Extended M3U Plus categories when `type=m3u_plus` is requested.
+ */
+export function upgradeToM3uPlusIfApplicable(url: string): string {
+  return url.replace(/([?&]type=)m3u(?=(&|$))/i, '$1m3u_plus');
+}
+
+function inferFallbackGroupFromUrl(url: string): string | undefined {
+  const lower = url.toLowerCase();
+  if (lower.includes('/movie/')) return 'Movies';
+  if (lower.includes('/series/')) return 'Series';
+  if (lower.includes('/live/')) return 'Live TV';
+  return undefined;
+}
+
+function stripInlinePipeHeaders(rawUrl: string): string {
+  const pipeIdx = rawUrl.indexOf('|');
+  return pipeIdx >= 0 ? rawUrl.slice(0, pipeIdx).trim() : rawUrl;
+}
+
+/**
  * Fallback group inference ONLY when an M3U entry has no group-title and no #EXTGRP.
  * Recognizes common IPTV title prefixes such as:
  * - `[BR] Globo HD` -> `BR`
@@ -209,21 +230,25 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
     }
 
     if (/^(?:https?|rtmp|rtsp):\/\//i.test(line) || line.startsWith('/')) {
+      const cleanStreamUrl = stripInlinePipeHeaders(line);
       const meta = pendingMeta || {
         name: `Stream ${seq}`,
       };
       const resolvedGroup = normalizeGroupName(
-        meta.group || pendingExtGrp || inferGroupFromName(meta.name)
+        meta.group ||
+          pendingExtGrp ||
+          inferGroupFromName(meta.name) ||
+          inferFallbackGroupFromUrl(cleanStreamUrl)
       );
-      const format = detectStreamFormat(line);
-      const kind = detectContentKind(resolvedGroup, line, meta.name);
+      const format = detectStreamFormat(cleanStreamUrl);
+      const kind = detectContentKind(resolvedGroup, cleanStreamUrl, meta.name);
       const id = `${playlistPrefix}-${seq}-${(meta.tvgId || meta.name).replace(/[^a-z0-9]/gi, '').slice(0, 16)}`;
 
       channels.push({
         id,
         number: seq,
         name: meta.name,
-        url: line,
+        url: cleanStreamUrl,
         logo: meta.logo,
         group: resolvedGroup,
         tvgId: meta.tvgId,
@@ -241,15 +266,10 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
   return channels;
 }
 
-export async function fetchM3UPlaylist(url: string): Promise<Channel[]> {
-  const cleanUrl = url.trim();
-  if (!/^https?:\/\//i.test(cleanUrl)) {
-    throw new Error('Playlist URL must start with http:// or https://');
-  }
-
+async function fetchSingleM3UUrl(targetUrl: string): Promise<Channel[]> {
   let response: Response;
   try {
-    response = await fetch(cleanUrl);
+    response = await fetch(targetUrl);
   } catch {
     throw new Error(
       'Network/CORS error fetching M3U URL. Ensure the server allows CORS or upload the .m3u file via the Sync Portal.'
@@ -261,7 +281,29 @@ export async function fetchM3UPlaylist(url: string): Promise<Channel[]> {
   }
 
   const text = await response.text();
-  const channels = parseM3U(text, 'remote');
+  return parseM3U(text, 'remote');
+}
+
+export async function fetchM3UPlaylist(url: string): Promise<Channel[]> {
+  const cleanUrl = url.trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    throw new Error('Playlist URL must start with http:// or https://');
+  }
+
+  // Auto-upgrade bare `type=m3u` URLs to `type=m3u_plus` so Xtream/IPTV servers include group-title categories
+  const upgradedUrl = upgradeToM3uPlusIfApplicable(cleanUrl);
+  if (upgradedUrl !== cleanUrl) {
+    try {
+      const upgradedChannels = await fetchSingleM3UUrl(upgradedUrl);
+      if (upgradedChannels.length > 0) {
+        return upgradedChannels;
+      }
+    } catch {
+      // Fall back to original URL below
+    }
+  }
+
+  const channels = await fetchSingleM3UUrl(cleanUrl);
   if (channels.length === 0) {
     throw new Error('No valid #EXTINF stream URLs found in the M3U playlist.');
   }

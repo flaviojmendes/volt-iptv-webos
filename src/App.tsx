@@ -29,7 +29,12 @@ import {
   generateEpgForChannels,
   generateStressTestChannels,
 } from './data/demoStreams';
-import { fetchM3UPlaylist, fetchXtreamPlaylist, parseM3U } from './services/parsers';
+import {
+  fetchM3UPlaylist,
+  fetchXtreamPlaylist,
+  parseM3U,
+  upgradeToM3uPlusIfApplicable,
+} from './services/parsers';
 import { getCompanionBaseUrl, getOrCreateTvDeviceCode, setLastSyncedRevision } from './config/companion';
 import { SpatialNavigationProvider, useSpatialNavigation } from './navigation/SpatialNavigation';
 import {
@@ -366,19 +371,31 @@ export const App: React.FC = () => {
           setActiveChannel(restored);
           setActiveView('live');
 
-          // One-time automatic re-parse upgrade if cached playlist was parsed before v2 group parser
-          const allGeneral =
+          // One-time automatic re-parse & m3u_plus upgrade if cached playlist lacks categories
+          const activeMeta = saved.find((p) => p.id === targetId);
+          const distinctExistingGroups = new Set(
+            chList.map((c) => (c.group || 'General').trim().toLowerCase())
+          );
+          const needsM3uPlusUpgrade =
+            Boolean(activeMeta?.url) &&
+            upgradeToM3uPlusIfApplicable(activeMeta!.url!) !== activeMeta!.url!;
+          const lacksRealGroups =
             chList.length > 0 &&
-            chList.every((c) => !c.group || c.group.trim().toLowerCase() === 'general');
+            (distinctExistingGroups.size <= 1 ||
+              Array.from(distinctExistingGroups).every((g) =>
+                ['general', 'live tv', 'movies', 'series'].includes(g)
+              ));
           const parserVer = localStorage.getItem('volt_parser_ver');
 
-          if (allGeneral && parserVer !== 'v2') {
-            localStorage.setItem('volt_parser_ver', 'v2');
-            const activeMeta = saved.find((p) => p.id === targetId);
+          if ((needsM3uPlusUpgrade || lacksRealGroups) && parserVer !== 'v3') {
+            localStorage.setItem('volt_parser_ver', 'v3');
             (async () => {
               try {
                 let reparsed: Channel[] | null = null;
+                let effectiveUrl = activeMeta?.url;
+
                 if (activeMeta?.sourceType === 'm3u_url' && activeMeta.url) {
+                  effectiveUrl = upgradeToM3uPlusIfApplicable(activeMeta.url);
                   reparsed = await fetchM3UPlaylist(activeMeta.url);
                 } else if (
                   activeMeta?.sourceType === 'xtream' &&
@@ -393,7 +410,6 @@ export const App: React.FC = () => {
                     playlistName: activeMeta.name,
                   });
                 } else {
-                  // Fallback: check TV Sync Portal (covers uploaded .m3u files stored in Redis)
                   const code = getOrCreateTvDeviceCode();
                   const baseUrl = getCompanionBaseUrl();
                   const res = await fetch(`${baseUrl}/api/tv?code=${encodeURIComponent(code)}&role=tv`, {
@@ -405,6 +421,7 @@ export const App: React.FC = () => {
                     if (newest) {
                       if (data.device?.revision) setLastSyncedRevision(data.device.revision);
                       if (newest.type === 'm3u_url' && newest.url) {
+                        effectiveUrl = upgradeToM3uPlusIfApplicable(newest.url);
                         reparsed = await fetchM3UPlaylist(newest.url);
                       } else if (newest.type === 'm3u_text' && newest.text) {
                         reparsed = parseM3U(newest.text, 'raw');
@@ -424,6 +441,7 @@ export const App: React.FC = () => {
                   const nextEpg = generateEpgForChannels(reparsed, 200);
                   const updatedMeta: PlaylistMeta = {
                     ...activeMeta,
+                    url: effectiveUrl || activeMeta.url,
                     channelCount: reparsed.length,
                     updatedAt: Date.now(),
                   };
@@ -433,7 +451,7 @@ export const App: React.FC = () => {
                   setEpgMap(nextEpg);
                   setActiveChannel(reparsed[0]);
                   const distinctGroups = new Set(reparsed.map((c) => c.group)).size;
-                  showToast(`Updated ${distinctGroups} groups (${reparsed.length.toLocaleString()} ch)`);
+                  showToast(`Loaded ${distinctGroups} groups (${reparsed.length.toLocaleString()} ch)`);
                 }
               } catch {
                 // Non-fatal; user can also reload manually in Playlists
@@ -526,7 +544,7 @@ export const App: React.FC = () => {
           id: `m3u-${Date.now()}`,
           name: (name || 'M3U PLAYLIST').toUpperCase(),
           sourceType: 'm3u_url',
-          url: url.trim(),
+          url: upgradeToM3uPlusIfApplicable(url.trim()),
           channelCount: list.length,
           updatedAt: Date.now(),
         };
