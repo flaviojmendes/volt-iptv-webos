@@ -17,36 +17,35 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   activePlaylist,
   channelCount,
 }) => {
-  const navItems: Array<{ view: AppView; label: string; tag: string }> = [
-    { view: 'live', label: 'LIVE TV', tag: '01' },
-    { view: 'epg', label: 'EPG GUIDE', tag: '02' },
-    { view: 'search', label: 'SEARCH', tag: '03' },
-    { view: 'onboarding', label: 'PLAYLISTS', tag: '04' },
+  const navItems: Array<{ view: AppView; label: string }> = [
+    { view: 'live', label: 'Live TV' },
+    { view: 'epg', label: 'Guide' },
+    { view: 'search', label: 'Search' },
+    { view: 'onboarding', label: 'Playlists' },
   ];
 
   return (
-    <header className="w-full shrink-0 bg-obsidian border-b-[3px] border-paper px-5 py-2.5 flex items-center justify-between">
-      {/* Brand Stamp */}
-      <div className="flex items-center">
-        <div className="bg-volt text-ink border-[3px] border-paper px-3 py-1 shadow-brutal-sm mr-4">
-          <span className="font-tv-display text-lg md:text-2xl tracking-tight leading-none">
-            VOLT//TV
+    <header className="w-full h-14 shrink-0 bg-[#09090B] border-b border-[#232329] px-7 flex items-center justify-between">
+      {/* Minimalist Architectural Wordmark + Quiet Playlist Context */}
+      <div className="flex items-center space-x-5 min-w-0">
+        <div className="flex items-center space-x-2 shrink-0">
+          <span className="w-2.5 h-2.5 bg-volt inline-block" />
+          <span className="font-tv-display text-lg font-bold tracking-tight text-paper">
+            VOLT
           </span>
         </div>
-        <div className="hidden xl:flex flex-col">
-          <span className="font-tv-mono text-xs text-volt font-bold uppercase tracking-wider">
-            LG webOS 10-FT ENGINE
-          </span>
-          <span className="font-tv-mono text-xs text-muted truncate max-w-[320px]">
-            {activePlaylist
-              ? `${activePlaylist.name} • ${channelCount.toLocaleString()} CH`
-              : 'NO PLAYLIST LOADED'}
-          </span>
-        </div>
+
+        <span className="h-4 w-px bg-[#232329] hidden lg:inline-block shrink-0" />
+
+        <span className="hidden lg:inline-block font-tv-mono text-xs text-muted truncate max-w-[300px]">
+          {activePlaylist
+            ? `${activePlaylist.name} · ${channelCount.toLocaleString()} ch`
+            : 'No playlist loaded'}
+        </span>
       </div>
 
-      {/* Flat Navigation Pills */}
-      <nav className="flex items-center space-x-3">
+      {/* Quiet Editorial Navigation Tabs */}
+      <nav className="flex items-center space-x-1">
         {navItems.map((item) => {
           const isCurrent = activeView === item.view;
           return (
@@ -54,26 +53,27 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               key={item.view}
               focusId={`nav-${item.view}`}
               group="top-nav"
+              variant="ghost"
               active={isCurrent}
-              variant={isCurrent ? 'volt' : 'default'}
               onPress={() => onSelectView(item.view)}
-              className="px-4 py-2 text-sm md:text-base"
+              className={`px-5 py-2 text-sm md:text-base relative ${
+                isCurrent ? 'text-paper font-semibold' : 'text-muted'
+              }`}
             >
-              <span className="font-tv-mono text-xs opacity-70 mr-2">[{item.tag}]</span>
               <span>{item.label}</span>
+              {isCurrent && (
+                <span className="absolute bottom-0 left-3 right-3 h-[2px] bg-volt pointer-events-none" />
+              )}
             </BrutalButton>
           );
         })}
       </nav>
 
-      {/* Monospace Wall-Clock */}
-      <div className="flex items-center">
-        <div className="bg-panel border-[3px] border-paper px-3 py-1.5 shadow-brutal-sm flex items-center">
-          <span className="w-2.5 h-2.5 bg-coral inline-block mr-2.5 animate-hard-blink" />
-          <span className="font-tv-mono font-bold text-paper text-base md:text-lg">
-            {formatFullClock(nowMs)}
-          </span>
-        </div>
+      {/* Quiet Monospace Clock */}
+      <div className="flex items-center space-x-2.5 shrink-0">
+        <span className="font-tv-mono text-sm md:text-base text-muted font-medium">
+          {formatFullClock(nowMs)}
+        </span>
       </div>
     </header>
   );
@@ -89,51 +89,50 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = ({
   isFavorite = false,
 }) => {
   return (
-    <footer className="w-full shrink-0 bg-panelAlt border-t-[3px] border-paper px-5 py-2 flex items-center justify-between font-tv-mono text-xs md:text-sm">
-      <div className="flex items-center space-x-5">
+    <footer className="w-full h-9 shrink-0 bg-[#09090B] border-t border-[#1D1D23] px-7 flex items-center justify-between font-tv-mono text-xs text-muted">
+      <div className="flex items-center space-x-6">
         <button
           type="button"
           onClick={() => onColorPress('RED')}
-          className="flex items-center hover:text-volt cursor-pointer"
+          className="flex items-center hover:text-paper cursor-pointer transition-colors"
         >
-          <span className="w-4 h-4 bg-coral border-2 border-paper inline-block mr-2" />
-          <span className="text-paper font-bold">{isFavorite ? 'UNFAV [R]' : 'FAVORITE [R]'}</span>
+          <span className="w-2 h-2 bg-[#E11D48] inline-block mr-2" />
+          <span>{isFavorite ? 'Unfavorite' : 'Favorite'}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onColorPress('GREEN')}
-          className="flex items-center hover:text-volt cursor-pointer"
+          className="flex items-center hover:text-paper cursor-pointer transition-colors"
         >
-          <span className="w-4 h-4 bg-volt border-2 border-paper inline-block mr-2" />
-          <span className="text-paper font-bold">EPG GUIDE [G]</span>
+          <span className="w-2 h-2 bg-volt inline-block mr-2" />
+          <span>Guide</span>
         </button>
 
         <button
           type="button"
           onClick={() => onColorPress('YELLOW')}
-          className="flex items-center hover:text-volt cursor-pointer"
+          className="flex items-center hover:text-paper cursor-pointer transition-colors"
         >
-          <span className="w-4 h-4 bg-[#FFCC00] border-2 border-paper inline-block mr-2" />
-          <span className="text-paper font-bold">AUDIO/SUBS [Y]</span>
+          <span className="w-2 h-2 bg-[#F59E0B] inline-block mr-2" />
+          <span>Audio &amp; Subs</span>
         </button>
 
         <button
           type="button"
           onClick={() => onColorPress('BLUE')}
-          className="flex items-center hover:text-volt cursor-pointer"
+          className="flex items-center hover:text-paper cursor-pointer transition-colors"
         >
-          <span className="w-4 h-4 bg-cyan border-2 border-paper inline-block mr-2" />
-          <span className="text-paper font-bold">SEARCH [B]</span>
+          <span className="w-2 h-2 bg-[#38BDF8] inline-block mr-2" />
+          <span>Search</span>
         </button>
       </div>
 
-      <div className="hidden lg:flex items-center space-x-4 text-muted">
-        <span>[D-PAD] NAVIGATE</span>
-        <span>[OK] WATCH</span>
-        <span>[CH +/-] ZAP</span>
-        <span>[0-9] DIRECT CH</span>
-        <span>[BACK] RETURN</span>
+      <div className="hidden lg:flex items-center space-x-5 text-[#666672]">
+        <span>OK Watch</span>
+        <span>CH ± Zap</span>
+        <span>0–9 Direct</span>
+        <span>Back Return</span>
       </div>
     </footer>
   );
@@ -148,18 +147,15 @@ export const NumericZapHud: React.FC<NumericZapHudProps> = ({ digits, matchedCha
   if (!digits) return null;
 
   return (
-    <div className="fixed top-6 right-6 z-50 w-80 bg-obsidian border-4 border-volt shadow-brutal-volt">
-      <div className="bg-volt text-ink px-4 py-1.5 font-tv-mono font-extrabold text-xs flex justify-between">
-        <span>DIRECT CHANNEL ENTRY</span>
-        <span>AUTO-TUNE 1.5S</span>
+    <div className="fixed top-6 right-7 z-50 w-72 bg-[#111114] border border-volt p-5">
+      <div className="font-tv-mono text-[11px] text-volt uppercase tracking-widest mb-2">
+        Channel Jump
       </div>
-      <div className="p-4">
-        <div className="font-tv-mono font-extrabold text-volt text-5xl tracking-widest leading-none">
-          CH {digits.padEnd(3, '_')}
-        </div>
-        <div className="mt-3 pt-2 border-t-2 border-gridline font-tv-display text-sm text-paper truncate">
-          {matchedChannel ? matchedChannel.name : 'NO CHANNEL AT THIS NUMBER'}
-        </div>
+      <div className="font-tv-mono font-bold text-paper text-4xl tracking-widest leading-none">
+        {digits.padEnd(3, '_')}
+      </div>
+      <div className="mt-3 pt-2.5 border-t border-[#232329] font-tv-display text-sm text-muted truncate">
+        {matchedChannel ? matchedChannel.name : 'No channel at this number'}
       </div>
     </div>
   );
@@ -186,19 +182,21 @@ export const AudioSubtitleModal: React.FC<AudioSubtitleModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-8">
-      <div className="w-full max-w-3xl bg-obsidian border-4 border-volt shadow-brutal-volt">
-        <div className="bg-volt text-ink px-6 py-3 flex items-center justify-between border-b-4 border-ink">
-          <span className="font-tv-display text-2xl">AUDIO &amp; SUBTITLES // TRACKS</span>
-          <span className="font-tv-mono font-bold text-sm">[BACK] TO CLOSE</span>
+      <div className="w-full max-w-2xl bg-[#111114] border border-[#2C2C35]">
+        <div className="px-7 py-5 border-b border-[#232329] flex items-center justify-between">
+          <div>
+            <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">Playback</div>
+            <h2 className="font-tv-display text-2xl text-paper mt-0.5">Audio &amp; Subtitles</h2>
+          </div>
+          <span className="font-tv-mono text-xs text-muted">BACK to close</span>
         </div>
 
-        <div className="p-6 grid grid-cols-2 gap-6">
-          {/* Audio Column */}
+        <div className="p-7 grid grid-cols-2 gap-6">
           <div>
-            <div className="font-tv-mono text-cyan font-bold text-sm mb-3 uppercase">
-              AUDIO STREAMS ({audioTracks.length})
+            <div className="font-tv-mono text-xs text-muted uppercase tracking-wider mb-3">
+              Audio ({audioTracks.length})
             </div>
-            <div className="space-y-3">
+            <div className="space-y-2">
               {audioTracks.map((t) => (
                 <BrutalButton
                   key={`aud-${t.id}`}
@@ -206,23 +204,22 @@ export const AudioSubtitleModal: React.FC<AudioSubtitleModalProps> = ({
                   scope="audio-modal"
                   active={t.active}
                   onPress={() => onSelectAudio(t.id)}
-                  className="w-full justify-between text-base"
+                  className="w-full justify-between text-sm px-4 py-3"
                 >
                   <span className="truncate">{t.label}</span>
-                  <span className="font-tv-mono text-xs ml-2">
-                    {t.active ? '[ACTIVE]' : ''}
-                  </span>
+                  {t.active && (
+                    <span className="font-tv-mono text-xs text-volt focus-ink ml-2">Active</span>
+                  )}
                 </BrutalButton>
               ))}
             </div>
           </div>
 
-          {/* Subtitles Column */}
           <div>
-            <div className="font-tv-mono text-coral font-bold text-sm mb-3 uppercase">
-              CAPTIONS / SUBTITLES ({subtitleTracks.length})
+            <div className="font-tv-mono text-xs text-muted uppercase tracking-wider mb-3">
+              Subtitles ({subtitleTracks.length})
             </div>
-            <div className="space-y-3">
+            <div className="space-y-2">
               {subtitleTracks.map((t) => (
                 <BrutalButton
                   key={`sub-${t.id}`}
@@ -230,27 +227,27 @@ export const AudioSubtitleModal: React.FC<AudioSubtitleModalProps> = ({
                   scope="audio-modal"
                   active={t.active}
                   onPress={() => onSelectSubtitle(t.id)}
-                  className="w-full justify-between text-base"
+                  className="w-full justify-between text-sm px-4 py-3"
                 >
                   <span className="truncate">{t.label}</span>
-                  <span className="font-tv-mono text-xs ml-2">
-                    {t.active ? '[ACTIVE]' : ''}
-                  </span>
+                  {t.active && (
+                    <span className="font-tv-mono text-xs text-volt focus-ink ml-2">Active</span>
+                  )}
                 </BrutalButton>
               ))}
             </div>
           </div>
         </div>
 
-        <div className="px-6 py-4 bg-panel border-t-[3px] border-paper flex justify-end">
+        <div className="px-7 py-4 border-t border-[#232329] flex justify-end">
           <BrutalButton
             focusId="modal-audio-close"
             scope="audio-modal"
             variant="volt"
             onPress={onClose}
-            className="px-8"
+            className="px-7 py-2.5 text-sm"
           >
-            DONE &amp; RETURN
+            Done
           </BrutalButton>
         </div>
       </div>
@@ -273,37 +270,35 @@ export const ExitConfirmModal: React.FC<ExitConfirmModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-8">
-      <div className="w-full max-w-xl bg-obsidian border-4 border-coral shadow-brutal-coral">
-        <div className="h-3 hazard-stripe-coral border-b-2 border-ink" />
+      <div className="w-full max-w-md bg-[#111114] border border-[#2C2C35]">
+        <div className="h-[2px] bg-[#E11D48]" />
         <div className="p-8">
-          <div className="font-tv-mono text-coral font-bold text-sm mb-2">
-            LG webOS SYSTEM // EXIT CONFIRMATION
+          <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">
+            LG webOS
           </div>
-          <div className="font-tv-display text-paper text-4xl leading-tight">
-            EXIT VOLT IPTV?
-          </div>
-          <p className="font-tv-mono text-muted text-base mt-3">
-            YOUR PLAYLISTS, FAVORITES, AND WATCH HISTORY ARE SAVED TO LOCAL STORAGE.
+          <h2 className="font-tv-display text-paper text-3xl mt-1">Exit VOLT?</h2>
+          <p className="font-tv-sans text-muted text-sm mt-2 leading-relaxed">
+            Your playlists, favorites, and watch history are saved locally on your TV.
           </p>
 
-          <div className="mt-8 grid grid-cols-2 gap-4">
+          <div className="mt-7 grid grid-cols-2 gap-3">
             <BrutalButton
               focusId="exit-cancel"
               scope="exit-modal"
               variant="volt"
               onPress={onCancel}
-              className="py-4 text-lg justify-center"
+              className="py-3 text-sm justify-center"
             >
-              STAY IN APP
+              Stay
             </BrutalButton>
             <BrutalButton
               focusId="exit-confirm"
               scope="exit-modal"
               variant="coral"
               onPress={onConfirmExit}
-              className="py-4 text-lg justify-center"
+              className="py-3 text-sm justify-center"
             >
-              EXIT TO TV
+              Exit App
             </BrutalButton>
           </div>
         </div>
@@ -315,8 +310,8 @@ export const ExitConfirmModal: React.FC<ExitConfirmModalProps> = ({
 export const BrutalToast: React.FC<{ message: string | null }> = ({ message }) => {
   if (!message) return null;
   return (
-    <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-volt text-ink border-4 border-ink shadow-brutal-lg px-5 py-2.5 font-tv-mono font-extrabold text-sm md:text-base uppercase whitespace-nowrap">
-      // {message}
+    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-[#141418] text-paper border border-volt px-5 py-2 font-tv-mono text-xs md:text-sm whitespace-nowrap">
+      {message}
     </div>
   );
 };

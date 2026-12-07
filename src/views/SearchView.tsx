@@ -42,7 +42,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
     return () => window.clearTimeout(t);
   }, [setFocus]);
 
-  // Fast substring search capped at 80 top results for instant 60fps feedback across 12,000+ channels
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     const matched: Array<{ channel: Channel; showTitle: string }> = [];
@@ -94,14 +93,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
   };
 
   return (
-    <div className="w-full h-full grid grid-cols-12 gap-5 p-5 bg-obsidian brutal-grid-bg overflow-hidden">
-      {/* LEFT (5/12): On-Screen Neo-Brutalist TV Keyboard */}
-      <div className="col-span-12 lg:col-span-5 flex flex-col space-y-4 overflow-y-auto">
-        <div className="brutal-panel p-4">
-          <div className="font-tv-mono text-xs text-volt font-bold uppercase mb-1.5">
-            INSTANT SEARCH // CHANNELS, MOVIES, SERIES &amp; EPG
+    <div className="w-full h-full flex bg-[#09090B] overflow-hidden">
+      {/* LEFT (42%): Clean Search Input + 10-Foot Keyboard */}
+      <div className="w-[42%] h-full border-r border-[#232329] p-7 flex flex-col justify-between bg-[#0B0B0E] overflow-y-auto">
+        <div>
+          <div className="font-tv-mono text-xs text-muted uppercase tracking-widest mb-2">
+            Search Channels, Groups &amp; Guide
           </div>
-          <div className="bg-obsidian border-4 border-volt p-3 flex items-center justify-between">
+          <div className="bg-[#09090B] border border-[#2C2C35] px-4 py-3 flex items-center justify-between">
             <input
               ref={inputRef}
               type="text"
@@ -113,22 +112,25 @@ export const SearchView: React.FC<SearchViewProps> = ({
               onSelect={(e) => {
                 setCursorPos((e.target as HTMLInputElement).selectionStart ?? query.length);
               }}
-              placeholder="TYPE OR USE ON-SCREEN KEYS..."
-              className="w-full bg-transparent font-tv-mono font-extrabold text-xl md:text-2xl text-paper placeholder:text-muted/60 outline-none"
+              placeholder="Search..."
+              className="w-full bg-transparent font-tv-display text-xl text-paper placeholder:text-[#4A4A55] outline-none"
             />
             {query && (
-              <span className="font-tv-mono text-xs bg-volt text-ink font-extrabold px-2 py-1 ml-2 shrink-0">
-                {results.length} HIT{results.length === 1 ? '' : 'S'}
+              <span className="font-tv-mono text-xs text-volt ml-3 shrink-0">
+                {results.length}
               </span>
             )}
           </div>
-          <div className="mt-1.5 flex items-center justify-between font-tv-mono text-[11px] text-muted">
-            <span>CASE: {isLowercase ? 'lowercase (abc)' : 'UPPERCASE (ABC)'}</span>
-            <span>CURSOR POS: {Math.min(cursorPos, query.length)}/{query.length}</span>
+
+          <div className="mt-2 flex items-center justify-between font-tv-mono text-[11px] text-[#666672]">
+            <span>{isLowercase ? 'lowercase' : 'UPPERCASE'}</span>
+            <span>
+              Cursor {Math.min(cursorPos, query.length)}/{query.length}
+            </span>
           </div>
 
-          {/* Filter Pills */}
-          <div className="mt-3 grid grid-cols-4 gap-2">
+          {/* Filter Tabs */}
+          <div className="mt-4 grid grid-cols-4 gap-2">
             {(['ALL', 'LIVE', 'MOVIES', 'SERIES'] as SearchFilter[]).map((f) => (
               <BrutalButton
                 key={f}
@@ -136,177 +138,156 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 scope={scope}
                 variant={filter === f ? 'volt' : 'dark'}
                 onPress={() => setFilter(f)}
-                className="py-2 text-xs md:text-sm justify-center"
+                className="py-2 text-xs justify-center"
               >
-                {f}
+                {f === 'ALL' ? 'All' : f === 'LIVE' ? 'Live' : f === 'MOVIES' ? 'Movies' : 'Series'}
               </BrutalButton>
             ))}
           </div>
         </div>
 
-        {/* D-Pad On-Screen QWERTY Keyboard */}
-        <div className="brutal-panel p-4 flex-1 flex flex-col justify-center">
-          <div className="space-y-2">
-            {KEYBOARD_ROWS.map((row, rIdx) => (
-              <div key={rIdx} className="grid grid-cols-10 gap-1.5">
-                {row.map((keyChar) => {
-                  const displayChar = isLowercase ? keyChar.toLowerCase() : keyChar;
-                  return (
-                    <BrutalButton
-                      key={keyChar}
-                      focusId={`kb-key-${keyChar}`}
-                      scope={scope}
-                      group="osk"
-                      variant="dark"
-                      onPress={() => insertAtCursor(keyChar)}
-                      className="px-0 py-2.5 justify-center font-tv-mono text-sm md:text-base normal-case"
-                    >
-                      {displayChar}
-                    </BrutalButton>
-                  );
-                })}
-              </div>
-            ))}
-
-            {/* Action Row: CAPS/lower, Cursor < >, SPACE, DEL, CLR (LG QA Item 15 compliant) */}
-            <div className="grid grid-cols-12 gap-1.5 pt-1">
-              <BrutalButton
-                focusId="kb-key-SHIFT"
-                scope={scope}
-                group="osk"
-                variant={isLowercase ? 'cyan' : 'volt'}
-                onPress={() => setIsLowercase((v) => !v)}
-                className="col-span-2 px-1 py-2.5 justify-center text-xs"
-              >
-                {isLowercase ? 'abc' : 'ABC'}
-              </BrutalButton>
-              <BrutalButton
-                focusId="kb-key-CUR-LEFT"
-                scope={scope}
-                group="osk"
-                variant="dark"
-                onPress={() => moveCursor(-1)}
-                className="col-span-1 px-0 py-2.5 justify-center text-sm"
-              >
-                ◀
-              </BrutalButton>
-              <BrutalButton
-                focusId="kb-key-CUR-RIGHT"
-                scope={scope}
-                group="osk"
-                variant="dark"
-                onPress={() => moveCursor(1)}
-                className="col-span-1 px-0 py-2.5 justify-center text-sm"
-              >
-                ▶
-              </BrutalButton>
-              <BrutalButton
-                focusId="kb-key-SPACE"
-                scope={scope}
-                group="osk"
-                variant="default"
-                onPress={() => insertAtCursor(' ')}
-                className="col-span-4 py-2.5 justify-center text-xs md:text-sm"
-              >
-                ␣ SPACE
-              </BrutalButton>
-              <BrutalButton
-                focusId="kb-key-BACK"
-                scope={scope}
-                group="osk"
-                variant="coral"
-                onPress={deleteAtCursor}
-                className="col-span-2 px-1 py-2.5 justify-center text-xs md:text-sm"
-              >
-                ⌫ DEL
-              </BrutalButton>
-              <BrutalButton
-                focusId="kb-key-CLEAR"
-                scope={scope}
-                group="osk"
-                variant="cyan"
-                onPress={() => {
-                  setQuery('');
-                  setCursorPos(0);
-                }}
-                className="col-span-2 px-1 py-2.5 justify-center text-xs md:text-sm"
-              >
-                CLR
-              </BrutalButton>
+        {/* Clean Minimalist QWERTY Keyboard */}
+        <div className="mt-6 space-y-1.5">
+          {KEYBOARD_ROWS.map((row, rIdx) => (
+            <div key={rIdx} className="grid grid-cols-10 gap-1.5">
+              {row.map((keyChar) => {
+                const displayChar = isLowercase ? keyChar.toLowerCase() : keyChar;
+                return (
+                  <BrutalButton
+                    key={keyChar}
+                    focusId={`kb-key-${keyChar}`}
+                    scope={scope}
+                    group="osk"
+                    variant="default"
+                    onPress={() => insertAtCursor(keyChar)}
+                    className="px-0 py-3 justify-center font-tv-mono text-sm normal-case"
+                  >
+                    {displayChar}
+                  </BrutalButton>
+                );
+              })}
             </div>
-          </div>
+          ))}
 
-          <div className="mt-4 pt-3 border-t-2 border-gridline font-tv-mono text-xs text-muted">
-            TIP: USE D-PAD ON-SCREEN KEYS OR MAGIC REMOTE POINTER. PRESS [OK] ON ANY RESULT TO LAUNCH FULLSCREEN.
+          <div className="grid grid-cols-12 gap-1.5 pt-1">
+            <BrutalButton
+              focusId="kb-key-SHIFT"
+              scope={scope}
+              group="osk"
+              variant="dark"
+              onPress={() => setIsLowercase((v) => !v)}
+              className="col-span-2 px-1 py-2.5 justify-center font-tv-mono text-xs"
+            >
+              {isLowercase ? 'abc' : 'ABC'}
+            </BrutalButton>
+            <BrutalButton
+              focusId="kb-key-CUR-LEFT"
+              scope={scope}
+              group="osk"
+              variant="dark"
+              onPress={() => moveCursor(-1)}
+              className="col-span-1 px-0 py-2.5 justify-center text-xs"
+            >
+              ◀
+            </BrutalButton>
+            <BrutalButton
+              focusId="kb-key-CUR-RIGHT"
+              scope={scope}
+              group="osk"
+              variant="dark"
+              onPress={() => moveCursor(1)}
+              className="col-span-1 px-0 py-2.5 justify-center text-xs"
+            >
+              ▶
+            </BrutalButton>
+            <BrutalButton
+              focusId="kb-key-SPACE"
+              scope={scope}
+              group="osk"
+              variant="default"
+              onPress={() => insertAtCursor(' ')}
+              className="col-span-4 py-2.5 justify-center font-tv-mono text-xs"
+            >
+              Space
+            </BrutalButton>
+            <BrutalButton
+              focusId="kb-key-BACK"
+              scope={scope}
+              group="osk"
+              variant="coral"
+              onPress={deleteAtCursor}
+              className="col-span-2 px-1 py-2.5 justify-center font-tv-mono text-xs"
+            >
+              Del
+            </BrutalButton>
+            <BrutalButton
+              focusId="kb-key-CLEAR"
+              scope={scope}
+              group="osk"
+              variant="dark"
+              onPress={() => {
+                setQuery('');
+                setCursorPos(0);
+              }}
+              className="col-span-2 px-1 py-2.5 justify-center font-tv-mono text-xs"
+            >
+              Clear
+            </BrutalButton>
           </div>
         </div>
       </div>
 
-      {/* RIGHT (7/12): Instant Search Results */}
-      <div className="col-span-12 lg:col-span-7 brutal-panel-dark p-4 flex flex-col min-h-0 overflow-hidden">
-        <div className="flex items-center justify-between pb-3 mb-3 border-b-[3px] border-paper">
-          <span className="font-tv-display text-lg text-paper">
-            {query ? `RESULTS FOR "${query.toUpperCase()}"` : 'QUICK ACCESS CATALOG'}
+      {/* RIGHT (58%): Clean Instant Results */}
+      <div className="w-[58%] h-full flex flex-col bg-[#09090B] overflow-hidden">
+        <div className="px-7 py-4 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
+          <span className="font-tv-display text-base text-paper">
+            {query ? `Results for "${query}"` : 'Quick Access'}
           </span>
-          <span className="font-tv-mono text-xs bg-cyan text-ink font-extrabold px-2 py-0.5">
-            SHOWING {results.length} OF {channels.length.toLocaleString()}
+          <span className="font-tv-mono text-xs text-muted">
+            {results.length} of {channels.length.toLocaleString()}
           </span>
         </div>
 
         {results.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center">
-            <div className="brutal-panel p-6 text-center max-w-md">
-              <div className="font-tv-display text-2xl text-coral">NO MATCHING STREAMS</div>
-              <p className="font-tv-mono text-sm text-muted mt-2">
-                TRY SEARCHING FOR &quot;NEWS&quot;, &quot;SPORTS&quot;, &quot;SINTEL&quot;, &quot;4K&quot;, OR A CHANNEL NUMBER.
+          <div className="flex-1 flex items-center justify-center p-8">
+            <div className="text-center max-w-sm">
+              <div className="font-tv-display text-xl text-paper">No matching channels</div>
+              <p className="text-sm text-muted mt-2">
+                Try searching by channel name, group, or channel number.
               </p>
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto grid grid-cols-1 xl:grid-cols-2 gap-3 pr-1 content-start">
+          <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 xl:grid-cols-2 gap-2.5 content-start">
             {results.map(({ channel, showTitle }) => (
               <BrutalButton
                 key={channel.id}
                 focusId={`search-res-${channel.id}`}
                 scope={scope}
                 group="search-results"
+                variant="default"
                 onPress={() => onTuneChannel(channel, true)}
-                className="w-full p-3 flex items-center justify-between"
+                className="w-full p-3.5 flex items-center justify-between"
               >
                 <div className="flex items-center min-w-0 flex-1">
-                  <div className="focus-badge-invert bg-obsidian border-2 border-paper text-volt font-tv-mono font-extrabold text-xs px-2 py-1 mr-3 shrink-0">
+                  <span className="font-tv-mono text-xs text-[#666672] focus-muted w-9 shrink-0">
                     {String(channel.number).padStart(3, '0')}
-                  </div>
-                  <div className="mr-3">
+                  </span>
+                  <div className="mr-3 shrink-0">
                     <ChannelLogoBadge channel={channel} size="sm" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="font-tv-display text-sm md:text-base text-paper focus-ink truncate">
                       {channel.name}
                     </div>
-                    <div className="font-tv-mono text-xs text-muted focus-ink truncate mt-0.5">
-                      {channel.group} • {showTitle}
+                    <div className="font-tv-mono text-xs text-muted focus-muted truncate mt-0.5">
+                      {channel.group} · {showTitle}
                     </div>
                   </div>
                 </div>
-                <div className="ml-2 shrink-0 flex items-center space-x-1.5">
-                  {favoritesSet.has(channel.id) && (
-                    <span className="focus-badge-invert bg-volt text-ink font-tv-mono text-xs px-1.5 py-0.5 font-extrabold">
-                      ★
-                    </span>
-                  )}
-                  <span
-                    className={`focus-badge-invert font-tv-mono text-[11px] font-extrabold px-1.5 py-0.5 ${
-                      channel.kind === 'movie'
-                        ? 'bg-coral text-ink'
-                        : channel.kind === 'series'
-                        ? 'bg-cyan text-ink'
-                        : 'bg-obsidian text-paper border border-paper'
-                    }`}
-                  >
-                    {channel.kind.toUpperCase()}
-                  </span>
-                </div>
+                {favoritesSet.has(channel.id) && (
+                  <span className="ml-2 font-tv-mono text-xs text-volt focus-ink shrink-0">★</span>
+                )}
               </BrutalButton>
             ))}
           </div>

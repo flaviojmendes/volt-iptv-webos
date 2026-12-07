@@ -451,69 +451,69 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
           className={aspectClass}
         />
 
-        {/* Loading Overlay */}
+        {/* Minimalist Loading Overlay */}
         {status === 'loading' && channel && (
-          <div className="absolute inset-0 bg-obsidian/90 flex flex-col items-center justify-center p-6 pointer-events-none">
-            <div className="border-4 border-volt bg-obsidian px-6 py-4 shadow-brutal-volt text-center">
-              <div className="font-tv-mono text-volt font-bold tracking-widest text-sm md:text-base">
-                TUNING CH {String(channel.number).padStart(3, '0')} // {channel.format.toUpperCase()}
+          <div className="absolute inset-0 bg-[#09090B]/85 flex flex-col items-center justify-center p-6 pointer-events-none">
+            <div className="text-center max-w-md">
+              <div className="font-tv-mono text-xs text-muted tracking-widest uppercase">
+                Tuning {String(channel.number).padStart(3, '0')} · {channel.format.toUpperCase()}
               </div>
-              <div className="font-tv-display text-paper text-lg md:text-2xl mt-1">
+              <div className="font-tv-display text-paper text-lg md:text-2xl mt-1 truncate">
                 {channel.name}
               </div>
-              <div className="mt-3 w-56 h-3 border-2 border-paper bg-panel mx-auto overflow-hidden">
+              <div className="mt-3 w-44 h-[2px] bg-[#232329] mx-auto overflow-hidden">
                 <div className="h-full w-1/2 bg-volt animate-pulse" />
               </div>
             </div>
           </div>
         )}
 
-        {/* Brutalist Signal Lost / Auto-Retry Overlay */}
+        {/* Minimalist Signal Lost / Auto-Retry Overlay */}
         {(status === 'retrying' || status === 'error') && channel && (
           <div className="absolute inset-0 signal-lost-pattern flex flex-col items-center justify-center p-6 z-10">
-            <div className="w-full max-w-xl bg-obsidian border-4 border-coral shadow-brutal-coral">
-              <div className="h-3 w-full hazard-stripe-coral border-b-2 border-ink" />
+            <div className="w-full max-w-md bg-[#111114] border border-[#3B1822]">
+              <div className="h-[2px] w-full bg-[#E11D48]" />
               <div className={compact ? 'p-4' : 'p-6'}>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="bg-coral text-ink font-tv-mono font-extrabold px-2 py-0.5 text-xs md:text-sm">
-                    {status === 'retrying' ? 'AUTO-RECOVERY ACTIVE' : 'NO CARRIER'}
+                <div className="flex items-center justify-between gap-3 font-tv-mono text-xs">
+                  <span className="text-[#FB7185] uppercase tracking-wider">
+                    {status === 'retrying' ? 'Reconnecting' : 'Offline'}
                   </span>
-                  <span className="font-tv-mono text-muted text-xs md:text-sm">
+                  <span className="text-muted">
                     CH {String(channel.number).padStart(3, '0')}
                   </span>
                 </div>
 
                 <div
-                  className={`font-tv-display text-paper mt-3 leading-tight ${
-                    compact ? 'text-xl' : 'text-3xl'
+                  className={`font-tv-display text-paper mt-2 leading-snug ${
+                    compact ? 'text-lg' : 'text-2xl'
                   }`}
                 >
                   {status === 'retrying'
-                    ? `SIGNAL LOST — RETRYING (${retryAttempt}/${MAX_RETRIES})`
-                    : `SIGNAL LOST — STREAM OFFLINE (${MAX_RETRIES}/${MAX_RETRIES})`}
+                    ? `Signal lost — retrying (${retryAttempt}/${MAX_RETRIES})`
+                    : `Stream unavailable (${MAX_RETRIES}/${MAX_RETRIES})`}
                 </div>
 
                 {errorDetail && (
-                  <div className="font-tv-mono text-coral text-xs md:text-sm mt-2 truncate">
-                    ERR: {errorDetail}
+                  <div className="font-tv-mono text-muted text-xs mt-1.5 truncate">
+                    {errorDetail}
                   </div>
                 )}
 
                 <div className="mt-4 flex items-center gap-3">
-                  <div className="flex-1 h-3 border-2 border-paper bg-panel">
+                  <div className="flex-1 h-[2px] bg-[#232329]">
                     <div
-                      className="h-full bg-coral transition-all"
+                      className="h-full bg-[#E11D48] transition-all"
                       style={{ width: `${(retryAttempt / MAX_RETRIES) * 100}%` }}
                     />
                   </div>
-                  <span className="font-tv-mono text-paper text-xs font-bold">
+                  <span className="font-tv-mono text-muted text-xs">
                     {retryAttempt}/{MAX_RETRIES}
                   </span>
                 </div>
 
                 {status === 'error' && !compact && (
-                  <div className="mt-4 font-tv-mono text-muted text-sm">
-                    PRESS [CH+/CH-] TO ZAP OR [OK] TO RETRY STREAM
+                  <div className="mt-4 font-tv-mono text-muted text-xs">
+                    Press CH ± to switch channel or OK to retry.
                   </div>
                 )}
               </div>
@@ -521,14 +521,14 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
           </div>
         )}
 
-        {/* Playback Completed / Replay Overlay (LG QA Item 46) */}
+        {/* Playback Completed / Replay Overlay */}
         {status === 'ended' && channel && (
-          <div className="absolute inset-0 bg-obsidian/90 flex flex-col items-center justify-center p-6 z-20">
-            <div className="border-4 border-volt bg-obsidian px-8 py-6 shadow-brutal-volt text-center">
-              <div className="font-tv-mono text-volt font-bold text-sm tracking-widest">
-                PLAYBACK COMPLETE // CH {String(channel.number).padStart(3, '0')}
+          <div className="absolute inset-0 bg-[#09090B]/90 flex flex-col items-center justify-center p-6 z-20">
+            <div className="border border-[#2C2C35] bg-[#111114] px-8 py-6 text-center">
+              <div className="font-tv-mono text-muted text-xs uppercase tracking-widest">
+                Playback complete · CH {String(channel.number).padStart(3, '0')}
               </div>
-              <div className="font-tv-display text-paper text-2xl md:text-3xl mt-1">
+              <div className="font-tv-display text-paper text-xl md:text-2xl mt-1">
                 {channel.name}
               </div>
               <button
@@ -540,15 +540,15 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
                     videoRef.current.play().catch(() => {});
                   }
                 }}
-                className="mt-5 bg-volt text-ink border-[3px] border-paper px-6 py-2.5 font-tv-display text-base shadow-brutal cursor-pointer hover:bg-paper"
+                className="mt-5 bg-volt text-ink px-6 py-2.5 font-tv-display text-sm cursor-pointer hover:bg-paper"
               >
-                ↻ REPLAY CONTENT
+                ↻ Replay Content
               </button>
             </div>
           </div>
         )}
 
-        {/* Muted indicator badge if autoplay required mute */}
+        {/* Subtle Muted Indicator */}
         {status === 'playing' && isMutedLocal && (
           <button
             type="button"
@@ -559,9 +559,9 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
                 setIsMutedLocal(false);
               }
             }}
-            className="absolute top-3 right-3 z-20 bg-obsidian border-2 border-volt text-volt font-tv-mono font-bold text-xs px-3 py-1 shadow-brutal-sm hover:bg-volt hover:text-ink"
+            className="absolute top-3 right-3 z-20 bg-black/80 border border-volt text-volt font-tv-mono text-xs px-3 py-1 hover:bg-volt hover:text-ink"
           >
-            MUTED // CLICK TO UNMUTE
+            Muted · Click to unmute
           </button>
         )}
       </div>

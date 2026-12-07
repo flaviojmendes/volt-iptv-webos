@@ -58,7 +58,6 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   const epg = useMemo(() => getChannelNowNext(channel, epgMap, nowMs), [channel, epgMap, nowMs]);
   const prevOsdRef = useRef(osdVisible);
 
-  // When OSD opens, focus primary action button for instant D-Pad usability
   useEffect(() => {
     if (osdVisible && !prevOsdRef.current) {
       window.setTimeout(() => setFocus('osd-btn-channels', { scroll: false }), 30);
@@ -90,79 +89,78 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
         />
       </div>
 
-      {/* TOP OSD BAR (Auto-hides after 4s inactivity) */}
+      {/* QUIET TOP STATUS STRIP (Auto-hides after 4s) */}
       <div
-        className={`fixed top-0 left-0 right-0 z-40 p-6 transition-opacity duration-150 ${
+        className={`fixed top-0 left-0 right-0 z-40 px-8 py-6 transition-opacity duration-200 ${
           osdVisible || status === 'error' ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="flex items-start justify-between">
-          <div className="bg-obsidian/95 border-[3px] border-paper shadow-brutal px-4 py-2.5 flex items-center space-x-3">
-            <span className="bg-coral text-ink font-tv-mono font-extrabold text-sm px-2.5 py-0.5 flex items-center">
-              <span className="w-2 h-2 bg-ink inline-block mr-2 animate-hard-blink" />
+        <div className="flex items-center justify-between">
+          <div className="bg-[#09090B]/90 border border-[#232329] px-4 py-2 flex items-center space-x-3 font-tv-mono text-xs">
+            <span className="flex items-center text-paper font-semibold">
+              <span className="w-2 h-2 bg-[#E11D48] inline-block mr-2 animate-hard-blink" />
               {status === 'paused' ? 'PAUSED' : 'LIVE'}
             </span>
-            <span className="font-tv-mono font-bold text-volt text-base">
-              {telemetry.protocol} • {telemetry.width}x{telemetry.height} • {telemetry.fps}FPS • {telemetry.audioCodec}
-              {telemetry.bitrateKbps > 0 ? ` • ${(telemetry.bitrateKbps / 1000).toFixed(1)} MBPS` : ''}
+            <span className="text-[#3F3F4A]">|</span>
+            <span className="text-muted">
+              {telemetry.protocol} · {telemetry.width}×{telemetry.height} · {telemetry.fps}fps
+              {telemetry.bitrateKbps > 0 ? ` · ${(telemetry.bitrateKbps / 1000).toFixed(1)} Mbps` : ''}
             </span>
           </div>
 
-          <div className="bg-obsidian/95 border-[3px] border-paper shadow-brutal px-4 py-2.5 flex items-center space-x-4 font-tv-mono">
-            <span className="text-muted text-sm">[CH+/-] ZAP • [BACK] PIP GUIDE</span>
-            <span className="text-paper font-extrabold text-xl">{formatFullClock(nowMs)}</span>
+          <div className="bg-[#09090B]/90 border border-[#232329] px-4 py-2 flex items-center space-x-4 font-tv-mono text-xs">
+            <span className="text-muted">CH ± Zap · BACK Guide</span>
+            <span className="text-paper font-semibold text-sm">{formatFullClock(nowMs)}</span>
           </div>
         </div>
       </div>
 
-      {/* BOTTOM BRUTALIST OSD BAR */}
+      {/* MINIMALIST ARCHITECTURAL BOTTOM OSD BAR */}
       <div
-        className={`fixed bottom-0 left-0 right-0 z-40 p-6 transition-transform duration-150 ${
+        className={`fixed bottom-0 left-0 right-0 z-40 px-8 pb-7 transition-transform duration-200 ${
           osdVisible || status === 'error'
             ? 'translate-y-0 opacity-100'
             : 'translate-y-full opacity-0 pointer-events-none'
         }`}
       >
-        <div className="bg-obsidian/95 border-4 border-paper shadow-brutal-lg p-5">
-          {/* Top Row: Channel Badge + Logo + Title + Show Progress */}
+        <div className="bg-[#09090B]/95 border border-[#26262E] p-6">
           <div className="flex items-center justify-between gap-6">
             <div className="flex items-center min-w-0 flex-1">
-              {/* Massive Channel Number Stamp */}
-              <div className="bg-volt text-ink border-[3px] border-ink px-4 py-2.5 mr-4 shrink-0 text-center">
-                <div className="font-tv-mono text-xs font-extrabold leading-none">CH</div>
-                <div className="font-tv-mono text-3xl font-extrabold leading-none mt-0.5">
+              {/* Quiet Channel Number */}
+              <div className="pr-5 mr-5 border-r border-[#232329] shrink-0 text-right">
+                <div className="font-tv-mono text-[10px] text-muted uppercase tracking-widest">
+                  CH
+                </div>
+                <div className="font-tv-mono text-3xl font-bold text-volt leading-none mt-0.5">
                   {String(channel.number).padStart(3, '0')}
                 </div>
               </div>
 
-              <div className="mr-4">
+              <div className="mr-4 shrink-0">
                 <ChannelLogoBadge channel={channel} size="lg" />
               </div>
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center space-x-3">
-                  <h1 className="font-tv-display text-paper text-2xl md:text-4xl truncate leading-none">
+                  <h1 className="font-tv-display text-paper text-2xl md:text-3xl truncate leading-tight">
                     {channel.name}
                   </h1>
-                  <span className="bg-panel border-2 border-cyan text-cyan font-tv-mono font-bold text-xs px-2 py-0.5 shrink-0">
+                  <span className="font-tv-mono text-xs text-muted border border-[#26262E] px-2 py-0.5 shrink-0">
                     {channel.group}
                   </span>
                 </div>
 
-                {/* Current Program + Progress Bar */}
-                <div className="mt-2 flex items-center space-x-4">
-                  <span className="font-tv-display text-volt text-base md:text-lg truncate">
-                    {epg.current.title}
-                  </span>
-                  <span className="font-tv-mono text-sm text-paper shrink-0">
+                <div className="mt-1.5 flex items-center space-x-4 text-sm">
+                  <span className="text-paper/90 truncate">{epg.current.title}</span>
+                  <span className="font-tv-mono text-xs text-muted shrink-0">
                     {formatClockTime(epg.current.start)} – {formatClockTime(epg.current.end)}
                   </span>
-                  <span className="font-tv-mono text-xs text-muted hidden xl:inline truncate">
-                    NEXT: {epg.next.title}
+                  <span className="font-tv-mono text-xs text-[#666672] hidden xl:inline truncate">
+                    Next: {epg.next.title}
                   </span>
                 </div>
 
-                <div className="mt-2 w-full h-3.5 bg-panel border-2 border-paper overflow-hidden">
+                <div className="mt-2.5 w-full h-[3px] bg-[#1F1F26] overflow-hidden">
                   <div
                     className="h-full bg-volt"
                     style={{ width: `${Math.round(epg.progressPct)}%` }}
@@ -172,7 +170,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
             </div>
 
             {/* Channel Step Controls */}
-            <div className="flex flex-col space-y-2 shrink-0">
+            <div className="flex flex-col space-y-1.5 shrink-0">
               <BrutalButton
                 focusId="osd-btn-ch-up"
                 scope={scope}
@@ -189,14 +187,14 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                 onPress={() => onChannelStep(-1)}
                 className="px-4 py-1.5 text-xs justify-center"
               >
-                ▼ CH -
+                ▼ CH −
               </BrutalButton>
             </div>
           </div>
 
-          {/* Bottom Row: Quick-Action Pill Buttons */}
-          <div className="mt-4 pt-4 border-t-[3px] border-gridline flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
+          {/* Clean Flat Action Strip */}
+          <div className="mt-5 pt-4 border-t border-[#1D1D23] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <BrutalButton
                 focusId="osd-btn-playpause"
                 scope={scope}
@@ -208,80 +206,80 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                     playerRef.current?.togglePlayPause();
                   }
                 }}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                {status === 'ended' ? '↻ REPLAY' : status === 'paused' ? '▶ PLAY' : '❚❚ PAUSE'}
+                {status === 'ended' ? '↻ Replay' : status === 'paused' ? '▶ Play' : '❚❚ Pause'}
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-channels"
                 scope={scope}
                 variant="default"
                 onPress={onMinimizeToGuide}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                ☰ CHANNELS
+                Channels
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-mute"
                 scope={scope}
-                variant={isMuted ? 'coral' : 'dark'}
+                variant={isMuted ? 'coral' : 'default'}
                 onPress={() => {
                   const nextMuted = playerRef.current?.toggleMute() ?? false;
                   setIsMuted(nextMuted);
                 }}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                {isMuted ? '🔇 MUTED' : '🔊 SOUND'}
+                {isMuted ? 'Muted' : 'Sound'}
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-fav"
                 scope={scope}
                 variant={isFavorite ? 'coral' : 'default'}
                 onPress={onToggleFavorite}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                {isFavorite ? '★ FAVORITED' : '☆ FAVORITE'}
+                {isFavorite ? '★ Saved' : '☆ Favorite'}
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-epg"
                 scope={scope}
-                variant="cyan"
+                variant="default"
                 onPress={onOpenEpg}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                ⊞ EPG GUIDE
+                Guide
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-aspect"
                 scope={scope}
                 variant="default"
                 onPress={onCycleAspectRatio}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                ⤢ ASPECT: {aspectRatio.toUpperCase()}
+                Aspect · {aspectRatio}
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-audio"
                 scope={scope}
                 variant="default"
                 onPress={onOpenAudioModal}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                ♪ AUDIO / SUBS
+                Audio / Subs
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-retry"
                 scope={scope}
                 variant="dark"
                 onPress={() => playerRef.current?.retry()}
-                className="px-4 py-2 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                ↻ RELOAD
+                Reload
               </BrutalButton>
             </div>
 
-            <div className="font-tv-mono text-xs text-muted hidden 2xl:block">
-              [SPACE] PLAY/PAUSE • [0-9] DIRECT CH • [R/G/Y/B] COLOR KEYS
+            <div className="font-tv-mono text-xs text-[#666672] hidden 2xl:block">
+              0–9 Direct · Color Keys Active
             </div>
           </div>
         </div>

@@ -13,11 +13,11 @@ interface EpgGuideViewProps {
   scope?: string;
 }
 
-const ROW_HEIGHT = 76;
+const ROW_HEIGHT = 72;
 const OVERSCAN = 4;
-const PX_PER_MINUTE = 6.5; // 195px per 30-min slot, crisp 10-foot readability
-const TOTAL_HOURS = 6;     // -1h to +5h window
-const CHANNEL_COL_WIDTH = 280;
+const PX_PER_MINUTE = 6.5;
+const TOTAL_HOURS = 6;
+const CHANNEL_COL_WIDTH = 270;
 
 interface EpgCellProps {
   focusId: string;
@@ -62,12 +62,12 @@ const EpgCell: React.FC<EpgCellProps> = React.memo(
           left: `${leftPx}px`,
           top: '4px',
           bottom: '4px',
-          width: `${Math.max(84, widthPx - 6)}px`,
+          width: `${Math.max(84, widthPx - 4)}px`,
         }}
-        className={`tv-focusable px-3 py-1.5 border-[3px] flex flex-col justify-between overflow-hidden ${
+        className={`tv-focusable px-3.5 py-2 border flex flex-col justify-between overflow-hidden ${
           isLiveNow
-            ? 'bg-panel border-volt'
-            : 'bg-panelAlt border-gridline'
+            ? 'bg-[#15151A] border-[#32323D]'
+            : 'bg-[#0E0E12] border-[#1D1D23]'
         }`}
       >
         <div className="flex items-center justify-between gap-2">
@@ -75,13 +75,13 @@ const EpgCell: React.FC<EpgCellProps> = React.memo(
             {program.title}
           </span>
           {isLiveNow && (
-            <span className="focus-badge-invert bg-volt text-ink font-tv-mono font-extrabold text-[11px] px-1.5 py-0.5 shrink-0">
-              NOW
+            <span className="font-tv-mono text-[10px] text-volt focus-ink uppercase tracking-wider shrink-0">
+              Now
             </span>
           )}
         </div>
-        <div className="font-tv-mono text-xs text-muted focus-ink truncate">
-          {formatClockTime(program.start)} – {formatClockTime(program.end)} • {program.category}
+        <div className="font-tv-mono text-xs text-muted focus-muted truncate">
+          {formatClockTime(program.start)} – {formatClockTime(program.end)}
         </div>
       </div>
     );
@@ -104,7 +104,6 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
   const [viewportHeight, setViewportHeight] = useState(520);
   const pendingFocusRef = useRef<string | null>(null);
 
-  // Anchor timeline 1 hour before current hour
   const timelineStartMs = useMemo(() => {
     const d = new Date(nowMs);
     d.setMinutes(0, 0, 0);
@@ -118,7 +117,6 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     Math.min(timelineWidthPx, ((nowMs - timelineStartMs) / 60000) * PX_PER_MINUTE)
   );
 
-  // Build 30-minute time slot headers
   const timeSlots = useMemo(() => {
     const slots: Array<{ ts: number; leftPx: number }> = [];
     for (let m = 0; m < totalMinutes; m += 30) {
@@ -152,7 +150,6 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  // Build visible schedule programs for a channel within the timeline window
   const getRowPrograms = useCallback(
     (ch: Channel): EpgProgram[] => {
       const timelineEndMs = timelineStartMs + totalMinutes * 60000;
@@ -164,7 +161,6 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
         if (filtered.length > 0) return filtered;
       }
 
-      // On-the-fly deterministic 1-hour blocks for 10,000+ channels
       const nowNext = getChannelNowNext(ch, epgMap, nowMs);
       const blocks: EpgProgram[] = [];
       let cursor = timelineStartMs;
@@ -199,7 +195,6 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     }
   }, [startIndex, endIndex, setFocus]);
 
-  // Focus first live cell on mount
   useEffect(() => {
     if (channels[0]) {
       const progs = getRowPrograms(channels[0]);
@@ -247,9 +242,9 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
   );
 
   return (
-    <div className="w-full h-full flex flex-col bg-obsidian p-4 space-y-4 overflow-hidden">
-      {/* Top Program Inspector Banner */}
-      <div className="brutal-panel p-4 shrink-0 flex items-center justify-between gap-6">
+    <div className="w-full h-full flex flex-col bg-[#09090B] overflow-hidden">
+      {/* Top Program Inspector */}
+      <div className="px-7 py-4 border-b border-[#232329] bg-[#0C0C0F] shrink-0 flex items-center justify-between gap-6">
         {selectedInfo.channel && selectedInfo.program ? (
           <>
             <div className="flex items-center min-w-0 flex-1">
@@ -257,25 +252,27 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                 <ChannelLogoBadge channel={selectedInfo.channel} size="md" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center space-x-2 font-tv-mono text-xs">
-                  <span className="bg-volt text-ink font-extrabold px-2 py-0.5">
-                    CH {String(selectedInfo.channel.number).padStart(3, '0')}
+                <div className="flex items-center space-x-2 font-tv-mono text-xs text-muted">
+                  <span className="text-volt font-semibold">
+                    {String(selectedInfo.channel.number).padStart(3, '0')}
                   </span>
-                  <span className="text-cyan font-bold">{selectedInfo.channel.name}</span>
-                  <span className="text-paper">
-                    • {formatClockTime(selectedInfo.program.start)} – {formatClockTime(selectedInfo.program.end)}
+                  <span>·</span>
+                  <span>{selectedInfo.channel.name}</span>
+                  <span>·</span>
+                  <span>
+                    {formatClockTime(selectedInfo.program.start)} – {formatClockTime(selectedInfo.program.end)}
                   </span>
                 </div>
-                <div className="font-tv-display text-xl md:text-2xl text-paper truncate mt-1">
+                <div className="font-tv-display text-xl md:text-2xl text-paper truncate mt-0.5">
                   {selectedInfo.program.title}
                 </div>
-                <div className="font-tv-mono text-xs md:text-sm text-muted truncate mt-0.5">
+                <div className="text-xs md:text-sm text-muted truncate mt-0.5">
                   {selectedInfo.program.description}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center space-x-3 shrink-0">
+            <div className="flex items-center space-x-2.5 shrink-0">
               <BrutalButton
                 focusId="epg-jump-now"
                 scope={scope}
@@ -285,9 +282,9 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                     scrollRef.current.scrollLeft = Math.max(0, nowOffsetPx - 240);
                   }
                 }}
-                className="px-4 py-2.5 text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
-                ⌖ JUMP TO NOW
+                Now
               </BrutalButton>
               <BrutalButton
                 focusId="epg-watch-selected"
@@ -296,14 +293,14 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                 onPress={() => {
                   if (selectedInfo.channel) onTuneChannel(selectedInfo.channel, true);
                 }}
-                className="px-5 py-2.5 text-sm"
+                className="px-5 py-2 text-xs md:text-sm"
               >
-                ▶ WATCH LIVE
+                ▶ Watch
               </BrutalButton>
             </div>
           </>
         ) : (
-          <div className="font-tv-mono text-muted">NO EPG DATA AVAILABLE</div>
+          <div className="font-tv-mono text-muted text-sm">No guide data available</div>
         )}
       </div>
 
@@ -311,58 +308,59 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
       <div
         ref={scrollRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-        className="flex-1 min-h-0 brutal-panel-dark overflow-auto relative"
+        className="flex-1 min-h-0 overflow-auto relative bg-[#09090B]"
       >
         <div
           style={{
             width: `${CHANNEL_COL_WIDTH + timelineWidthPx}px`,
-            minHeight: `${totalHeight + 48}px`,
+            minHeight: `${totalHeight + 44}px`,
             position: 'relative',
           }}
         >
           {/* Sticky Timeline Header */}
-          <div className="sticky top-0 z-30 h-12 bg-obsidian border-b-[3px] border-paper flex">
+          <div className="sticky top-0 z-30 h-11 bg-[#0C0C0F] border-b border-[#232329] flex">
             <div
               style={{ width: `${CHANNEL_COL_WIDTH}px` }}
-              className="sticky left-0 z-40 shrink-0 bg-obsidian border-r-[3px] border-paper px-4 flex items-center justify-between"
+              className="sticky left-0 z-40 shrink-0 bg-[#0C0C0F] border-r border-[#232329] px-5 flex items-center justify-between"
             >
-              <span className="font-tv-display text-sm text-volt">EPG TIMELINE</span>
-              <span className="font-tv-mono text-xs text-muted">
-                {channels.length.toLocaleString()} CH
+              <span className="font-tv-mono text-xs uppercase tracking-widest text-muted">
+                Channels
+              </span>
+              <span className="font-tv-mono text-xs text-[#666672]">
+                {channels.length.toLocaleString()}
               </span>
             </div>
 
-            <div className="relative flex-1 bg-panelAlt">
+            <div className="relative flex-1 bg-[#0C0C0F]">
               {timeSlots.map((slot) => (
                 <div
                   key={slot.ts}
                   style={{ left: `${slot.leftPx}px`, width: `${30 * PX_PER_MINUTE}px` }}
-                  className="absolute top-0 bottom-0 border-r-2 border-gridline px-3 flex items-center font-tv-mono font-bold text-sm text-paper"
+                  className="absolute top-0 bottom-0 border-r border-[#1D1D23] px-3 flex items-center font-tv-mono text-xs text-muted"
                 >
                   {formatClockTime(slot.ts)}
                 </div>
               ))}
 
-              {/* NOW Marker Header Badge */}
               <div
                 style={{ left: `${nowOffsetPx}px` }}
                 className="absolute top-0 bottom-0 -translate-x-1/2 z-30 flex items-center pointer-events-none"
               >
-                <span className="bg-volt text-ink font-tv-mono font-extrabold text-xs px-2 py-0.5 border-2 border-ink">
-                  NOW {formatClockTime(nowMs)}
+                <span className="bg-volt text-ink font-tv-mono font-bold text-[11px] px-2 py-0.5">
+                  {formatClockTime(nowMs)}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Sharp Vertical #CCFF00 NOW Marker Line spanning entire EPG grid */}
+          {/* Razor-sharp 2px #CCFF00 NOW Line */}
           <div
             style={{
               left: `${CHANNEL_COL_WIDTH + nowOffsetPx}px`,
-              top: '48px',
+              top: '44px',
               height: `${totalHeight}px`,
             }}
-            className="absolute w-[4px] bg-volt z-20 pointer-events-none"
+            className="absolute w-[2px] bg-volt/80 z-20 pointer-events-none"
           />
 
           {/* Virtualized EPG Channel Rows */}
@@ -383,16 +381,15 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                     height: `${ROW_HEIGHT}px`,
                     transform: `translate3d(0, ${rowIndex * ROW_HEIGHT}px, 0)`,
                   }}
-                  className="flex border-b-2 border-gridline"
+                  className="flex border-b border-[#18181D]"
                 >
-                  {/* Sticky Left Channel Header */}
                   <div
                     style={{ width: `${CHANNEL_COL_WIDTH}px` }}
-                    className={`sticky left-0 z-20 shrink-0 border-r-[3px] border-paper px-3 flex items-center ${
-                      isActive ? 'bg-panel' : 'bg-obsidian'
+                    className={`sticky left-0 z-20 shrink-0 border-r border-[#232329] px-5 flex items-center ${
+                      isActive ? 'bg-[#141418]' : 'bg-[#09090B]'
                     }`}
                   >
-                    <span className="font-tv-mono font-extrabold text-xs bg-panel border border-paper text-volt px-1.5 py-0.5 mr-2.5 shrink-0">
+                    <span className="font-tv-mono text-xs text-[#666672] w-9 shrink-0">
                       {String(ch.number).padStart(3, '0')}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -401,8 +398,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Horizontal Program Blocks */}
-                  <div className="relative flex-1 bg-obsidian/70">
+                  <div className="relative flex-1 bg-[#09090B]">
                     {progs.map((prog, pIdx) => {
                       const clampedStart = Math.max(prog.start, timelineStartMs);
                       const clampedEnd = Math.min(

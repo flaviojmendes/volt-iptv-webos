@@ -18,7 +18,7 @@ interface VirtualizedChannelListProps {
   scope?: string;
 }
 
-const ROW_HEIGHT = 86;
+const ROW_HEIGHT = 74;
 const OVERSCAN = 6;
 
 interface ChannelRowProps {
@@ -66,7 +66,6 @@ const ChannelRow: React.FC<ChannelRowProps> = React.memo(
             onStepIndex(index - 1);
             return true;
           }
-          // Let spatial navigation move up to top header bar
           return false;
         }
         if (dir === 'DOWN') {
@@ -74,7 +73,7 @@ const ChannelRow: React.FC<ChannelRowProps> = React.memo(
             onStepIndex(index + 1);
             return true;
           }
-          return true; // clamp at bottom of list
+          return true;
         }
         if (dir === 'LEFT') {
           return onExitLeft() || false;
@@ -103,59 +102,57 @@ const ChannelRow: React.FC<ChannelRowProps> = React.memo(
           top: 0,
           left: 0,
           right: 0,
-          height: `${ROW_HEIGHT - 8}px`,
+          height: `${ROW_HEIGHT}px`,
           transform: `translate3d(0, ${index * ROW_HEIGHT}px, 0)`,
         }}
-        className="px-1.5"
       >
         <div
           {...focusProps}
-          className={`tv-focusable w-full h-full flex items-center px-3 border-[3px] ${
-            isPlaying
-              ? 'bg-panelAlt border-volt shadow-brutal-sm'
-              : 'bg-panel border-paper shadow-brutal-sm'
+          className={`tv-focusable w-full h-full flex items-center px-5 border-b border-[#1A1A20] ${
+            isPlaying ? 'bg-[#141418]' : 'bg-transparent'
           }`}
         >
-          {/* Channel Number Monospace Badge */}
-          <div className="focus-badge-invert shrink-0 w-14 py-1 bg-obsidian border-2 border-paper text-center font-tv-mono font-extrabold text-volt text-xs md:text-sm mr-2.5">
-            {String(channel.number).padStart(3, '0')}
-          </div>
+          {/* Quiet Active Left Accent Bar */}
+          {isPlaying && (
+            <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-volt pointer-events-none" />
+          )}
 
-          {/* Crisp Framed Logo / Monogram */}
-          <div className="mr-2.5">
+          {/* Minimal Tabular Channel Number */}
+          <span className="font-tv-mono text-xs text-[#666672] focus-muted w-10 shrink-0">
+            {String(channel.number).padStart(3, '0')}
+          </span>
+
+          {/* Clean Full-Color Logo */}
+          <div className="mr-3.5 shrink-0">
             <ChannelLogoBadge channel={channel} size="sm" />
           </div>
 
-          {/* Name + Current Program + Mini Brutalist Progress Bar */}
+          {/* Editorial Channel Title + Quiet Show Title */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span
-                className="font-tv-display truncate uppercase leading-tight focus-ink text-paper"
+                className="font-tv-display truncate leading-snug focus-ink text-paper"
                 style={{ fontSize: 'var(--text-body)' }}
               >
                 {channel.name}
               </span>
-              <div className="flex items-center shrink-0 ml-2">
-                {isPlaying && (
-                  <span className="focus-badge-invert bg-coral text-ink font-tv-mono font-extrabold text-xs px-1.5 py-0.5 mr-1.5">
-                    LIVE
-                  </span>
-                )}
+              <div className="flex items-center space-x-2 shrink-0">
                 {isFavorite && (
-                  <span className="focus-badge-invert bg-volt text-ink font-tv-mono font-extrabold text-xs px-1.5 py-0.5">
-                    ★
-                  </span>
+                  <span className="font-tv-mono text-xs text-volt focus-ink">★</span>
+                )}
+                {isPlaying && (
+                  <span className="w-2 h-2 bg-[#E11D48] focus-badge-invert inline-block" />
                 )}
               </div>
             </div>
 
-            <div className="flex items-center mt-1.5">
-              <span className="font-tv-mono text-xs text-muted focus-ink truncate mr-3 flex-1">
+            <div className="flex items-center mt-1 gap-3">
+              <span className="font-tv-mono text-xs text-muted focus-muted truncate flex-1">
                 {epg.current.title}
               </span>
-              <div className="focus-progress-track w-20 h-2.5 bg-obsidian border border-paper shrink-0 overflow-hidden">
+              <div className="focus-progress-track w-14 h-[3px] bg-[#232329] shrink-0 overflow-hidden">
                 <div
-                  className="focus-progress-fill h-full bg-volt"
+                  className="focus-progress-fill h-full bg-[#52525B]"
                   style={{ width: `${Math.round(epg.progressPct)}%` }}
                 />
               </div>
@@ -199,7 +196,6 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  // Reset scroll to top or active channel when list filters change
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -226,7 +222,6 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
   const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
   const endIndex = Math.min(channels.length, startIndex + visibleCount);
 
-  // Fulfill deferred virtual focus once the scrolled row mounts
   useEffect(() => {
     if (pendingFocusIdRef.current) {
       const targetId = pendingFocusIdRef.current;
@@ -246,12 +241,12 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
       const targetBottom = targetTop + ROW_HEIGHT;
 
       if (el) {
-        if (targetTop < el.scrollTop + 16) {
-          const nextScroll = Math.max(0, targetTop - 16);
+        if (targetTop < el.scrollTop + 12) {
+          const nextScroll = Math.max(0, targetTop - 12);
           el.scrollTop = nextScroll;
           setScrollTop(nextScroll);
-        } else if (targetBottom > el.scrollTop + viewportHeight - 16) {
-          const nextScroll = Math.max(0, targetBottom - viewportHeight + 24);
+        } else if (targetBottom > el.scrollTop + viewportHeight - 12) {
+          const nextScroll = Math.max(0, targetBottom - viewportHeight + 16);
           el.scrollTop = nextScroll;
           setScrollTop(nextScroll);
         }
@@ -259,7 +254,6 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
 
       const focusId = `ch-row-${targetChannel.id}`;
       pendingFocusIdRef.current = focusId;
-      // Attempt immediate focus if already mounted, otherwise effect focuses right after render
       setFocus(focusId, { scroll: false });
       onHighlightChannel(targetChannel);
     },
@@ -273,11 +267,11 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
 
   if (channels.length === 0) {
     return (
-      <div className="h-full flex items-center justify-center p-6">
-        <div className="brutal-panel-dark p-6 text-center max-w-sm">
-          <div className="font-tv-display text-xl text-volt">EMPTY CHANNEL LIST</div>
-          <div className="font-tv-mono text-sm text-muted mt-2">
-            NO CHANNELS IN THIS CATEGORY. PRESS [RED] TO FAVORITE CHANNELS OR SWITCH CATEGORY.
+      <div className="h-full flex items-center justify-center p-8">
+        <div className="text-center max-w-xs">
+          <div className="font-tv-display text-lg text-paper">No channels here</div>
+          <div className="font-tv-mono text-xs text-muted mt-2 leading-relaxed">
+            Press Red to favorite channels or pick another group on the left.
           </div>
         </div>
       </div>
@@ -288,7 +282,7 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
     <div
       ref={containerRef}
       onScroll={handleScroll}
-      className="relative w-full h-full overflow-y-auto overflow-x-hidden pr-1"
+      className="relative w-full h-full overflow-y-auto overflow-x-hidden"
       style={{ willChange: 'scroll-position' }}
     >
       <div style={{ height: `${totalHeight}px`, position: 'relative', width: '100%' }}>

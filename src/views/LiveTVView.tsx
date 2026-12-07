@@ -26,8 +26,52 @@ interface CategoryItem {
   id: string;
   label: string;
   count: number;
-  accent?: 'volt' | 'coral' | 'cyan';
+  isSystem?: boolean;
 }
+
+interface GroupRowProps {
+  cat: CategoryItem;
+  isSelected: boolean;
+  scope: string;
+  onSelect: () => void;
+  onArrowRight: () => string | false;
+}
+
+const GroupRow: React.FC<GroupRowProps> = React.memo(
+  ({ cat, isSelected, scope, onSelect, onArrowRight }) => {
+    const { focusProps } = useFocusable({
+      id: `cat-${cat.id}`,
+      scope,
+      group: 'category-rail',
+      onEnter: onSelect,
+      onArrow: (dir: Direction) => {
+        if (dir === 'RIGHT') return onArrowRight();
+        return false;
+      },
+    });
+
+    return (
+      <button
+        type="button"
+        {...focusProps}
+        onClick={onSelect}
+        className={`tv-focusable w-full flex items-center justify-between px-5 py-3 text-left relative ${
+          isSelected ? 'bg-[#16161B] text-paper font-semibold' : 'bg-transparent text-muted'
+        }`}
+      >
+        {isSelected && (
+          <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-volt pointer-events-none" />
+        )}
+        <span className="truncate text-sm md:text-base focus-ink pr-3">{cat.label}</span>
+        <span className="font-tv-mono text-xs text-[#666672] focus-muted shrink-0">
+          {cat.count.toLocaleString()}
+        </span>
+      </button>
+    );
+  }
+);
+
+GroupRow.displayName = 'GroupRow';
 
 export const LiveTVView: React.FC<LiveTVViewProps> = ({
   channels,
@@ -58,7 +102,6 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   const playerRef = useRef<VideoPlayerHandle | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
 
-  // Sync highlighted channel when activeChannel changes externally (e.g. CH+/CH- or numeric zap)
   useEffect(() => {
     if (activeChannel) {
       setHighlightedChannel(activeChannel);
@@ -66,39 +109,47 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
     }
   }, [activeChannel?.id]);
 
-  // Build deterministic category list: ALL, FAVORITES, RECENT + standard & dynamic group-titles
-  const categories = useMemo<CategoryItem[]>(() => {
+  // Preserve natural playlist group order so IPTV provider sections stay organized
+  const { systemCategories, groupCategories } = useMemo(() => {
     const groupCounts = new Map<string, number>();
+    const groupOrder: string[] = [];
+
     for (let i = 0; i < channels.length; i++) {
-      const g = channels[i].group || 'GENERAL';
-      groupCounts.set(g, (groupCounts.get(g) || 0) + 1);
-    }
-
-    const base: CategoryItem[] = [
-      { id: 'ALL', label: 'ALL CHANNELS', count: channels.length, accent: 'volt' },
-      { id: 'FAVORITES', label: 'FAVORITES', count: favoritesSet.size, accent: 'coral' },
-      { id: 'RECENT', label: 'RECENT', count: recentChannelIds.length, accent: 'cyan' },
-    ];
-
-    const priorityOrder = ['NEWS', 'SPORTS', 'MOVIES', 'SERIES', 'SCIENCE', 'MUSIC'];
-    const added = new Set<string>();
-
-    for (const p of priorityOrder) {
-      if (groupCounts.has(p)) {
-        base.push({ id: p, label: p, count: groupCounts.get(p) || 0 });
-        added.add(p);
+      const g = (channels[i].group || 'General').trim() || 'General';
+      if (!groupCounts.has(g)) {
+        groupOrder.push(g);
+        groupCounts.set(g, 1);
+      } else {
+        groupCounts.set(g, (groupCounts.get(g) || 0) + 1);
       }
     }
 
-    const rest = Array.from(groupCounts.keys())
-      .filter((k) => !added.has(k))
-      .sort();
-    for (const r of rest) {
-      base.push({ id: r, label: r, count: groupCounts.get(r) || 0 });
-    }
+    const sys: CategoryItem[] = [
+      { id: 'ALL', label: 'All Channels', count: channels.length, isSystem: true },
+      { id: 'FAVORITES', label: 'Favorites', count: favoritesSet.size, isSystem: true },
+      { id: 'RECENT', label: 'Recent', count: recentChannelIds.length, isSystem: true },
+    ];
 
-    return base;
+    const groups: CategoryItem[] = groupOrder.map((g) => ({
+      id: g,
+      label: g,
+      count: groupCounts.get(g) || 0,
+    }));
+
+    return { systemCategories: sys, groupCategories: groups };
   }, [channels, favoritesSet.size, recentChannelIds.length]);
+
+  // Reset selectedCategory to ALL when switching playlists if old group doesn't exist
+  useEffect(() => {
+    if (
+      selectedCategory !== 'ALL' &&
+      selectedCategory !== 'FAVORITES' &&
+      selectedCategory !== 'RECENT' &&
+      !groupCategories.some((g) => g.id === selectedCategory)
+    ) {
+      setSelectedCategory('ALL');
+    }
+  }, [groupCategories, selectedCategory]);
 
   const filteredChannels = useMemo(() => {
     if (selectedCategory === 'ALL') return channels;
@@ -110,10 +161,9 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
       for (const c of channels) byId.set(c.id, c);
       return recentChannelIds.map((id) => byId.get(id)).filter((c): c is Channel => Boolean(c));
     }
-    return channels.filter((c) => c.group === selectedCategory);
+    return channels.filter((c) => (c.group || 'General').trim() === selectedCategory);
   }, [channels, selectedCategory, favoritesSet, recentChannelIds]);
 
-  // 400ms Debounce Auto-Play Preview on highlighted channel
   const handleHighlightChannel = useCallback((ch: Channel) => {
     setHighlightedChannel(ch);
     if (debounceTimerRef.current !== null) {
@@ -130,18 +180,56 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
     };
   }, []);
 
-  // Focus first channel on initial mount if none focused
   useEffect(() => {
     const first = filteredChannels[0];
     if (first) {
-      const id = `ch-row-${(highlightedChannel && filteredChannels.some((c) => c.id === highlightedChannel.id)
-        ? highlightedChannel.id
-        : first.id)}`;
+      const id = `ch-row-${
+        highlightedChannel && filteredChannels.some((c) => c.id === highlightedChannel.id)
+          ? highlightedChannel.id
+          : first.id
+      }`;
       const t = window.setTimeout(() => setFocus(id, { scroll: false }), 60);
       return () => window.clearTimeout(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Selecting a group filters the list and moves focus smoothly to the first channel in that group
+  const handleSelectGroup = useCallback(
+    (catId: string) => {
+      setSelectedCategory(catId);
+      const nextList =
+        catId === 'ALL'
+          ? channels
+          : catId === 'FAVORITES'
+          ? channels.filter((c) => favoritesSet.has(c.id))
+          : catId === 'RECENT'
+          ? (() => {
+              const byId = new Map<string, Channel>();
+              for (const c of channels) byId.set(c.id, c);
+              return recentChannelIds.map((id) => byId.get(id)).filter((c): c is Channel => Boolean(c));
+            })()
+          : channels.filter((c) => (c.group || 'General').trim() === catId);
+
+      const first = nextList[0];
+      if (first) {
+        handleHighlightChannel(first);
+        window.setTimeout(() => {
+          setFocus(`ch-row-${first.id}`, { scroll: false });
+        }, 40);
+      }
+    },
+    [channels, favoritesSet, recentChannelIds, handleHighlightChannel, setFocus]
+  );
+
+  const selectedCategoryLabel =
+    selectedCategory === 'ALL'
+      ? 'All Channels'
+      : selectedCategory === 'FAVORITES'
+      ? 'Favorites'
+      : selectedCategory === 'RECENT'
+      ? 'Recent'
+      : selectedCategory;
 
   const currentInfoChannel = highlightedChannel || previewChannel || filteredChannels[0] || null;
   const epg = useMemo(
@@ -156,6 +244,11 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   const handleExitListRight = useCallback(() => {
     return 'preview-window';
   }, []);
+
+  const handleGroupRight = useCallback(() => {
+    const target = filteredChannels[0];
+    return target ? (`ch-row-${target.id}` as const) : false;
+  }, [filteredChannels]);
 
   const { focusProps: previewFocusProps } = useFocusable({
     id: 'preview-window',
@@ -181,54 +274,56 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   );
 
   return (
-    <div className="w-full h-full flex overflow-hidden bg-obsidian p-4 space-x-4">
-      {/* COLUMN 1 (20%): VERTICAL CATEGORY RAIL */}
-      <aside className="w-[20%] min-w-[200px] h-full flex flex-col brutal-panel-dark p-3 overflow-hidden">
-        <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b-[3px] border-paper">
-          <span className="font-tv-display text-sm md:text-base text-volt">CATEGORIES</span>
-          <span className="font-tv-mono text-xs text-muted">{categories.length}</span>
-        </div>
-
-        <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-          {categories.map((cat) => {
-            const isSelected = selectedCategory === cat.id;
-            return (
-              <BrutalButton
+    <div className="w-full h-full flex overflow-hidden bg-[#09090B]">
+      {/* ZONE 1 (23%): CLEAN ARCHITECTURAL GROUPS RAIL */}
+      <aside className="w-[23%] min-w-[230px] h-full flex flex-col border-r border-[#232329] bg-[#0B0B0E] overflow-hidden">
+        <div className="flex-1 overflow-y-auto py-3">
+          {/* Pinned Views */}
+          <div className="mb-2">
+            {systemCategories.map((cat) => (
+              <GroupRow
                 key={cat.id}
-                focusId={`cat-${cat.id}`}
+                cat={cat}
+                isSelected={selectedCategory === cat.id}
                 scope={scope}
-                group="category-rail"
-                active={isSelected}
-                variant={isSelected ? 'volt' : 'default'}
-                onPress={() => {
-                  setSelectedCategory(cat.id);
-                }}
-                onArrow={(dir) => {
-                  if (dir === 'RIGHT') {
-                    const target = filteredChannels[0];
-                    return target ? `ch-row-${target.id}` : false;
-                  }
-                  return false;
-                }}
-                className="w-full justify-between px-3 py-2.5 text-sm md:text-base"
-              >
-                <span className="truncate">{cat.label}</span>
-                <span className="focus-badge-invert font-tv-mono text-xs bg-obsidian text-paper border border-paper px-1.5 py-0.5 ml-2 shrink-0">
-                  {cat.count}
-                </span>
-              </BrutalButton>
-            );
-          })}
+                onSelect={() => handleSelectGroup(cat.id)}
+                onArrowRight={handleGroupRight}
+              />
+            ))}
+          </div>
+
+          {/* Hairline Divider + Dynamic Playlist Groups */}
+          <div className="px-5 pt-3 pb-2 border-t border-[#1D1D23] flex items-center justify-between">
+            <span className="font-tv-mono text-[11px] uppercase tracking-widest text-[#666672]">
+              Groups
+            </span>
+            <span className="font-tv-mono text-[11px] text-[#666672]">
+              {groupCategories.length}
+            </span>
+          </div>
+
+          <div>
+            {groupCategories.map((cat) => (
+              <GroupRow
+                key={cat.id}
+                cat={cat}
+                isSelected={selectedCategory === cat.id}
+                scope={scope}
+                onSelect={() => handleSelectGroup(cat.id)}
+                onArrowRight={handleGroupRight}
+              />
+            ))}
+          </div>
         </div>
       </aside>
 
-      {/* COLUMN 2 (35%): VIRTUALIZED CHANNEL LIST (10,000+ READY @ 60FPS) */}
-      <section className="w-[35%] h-full flex flex-col brutal-panel-dark p-3 overflow-hidden">
-        <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b-[3px] border-paper">
-          <span className="font-tv-display text-sm md:text-base text-paper truncate">
-            {selectedCategory} CHANNELS
+      {/* ZONE 2 (37%): VIRTUALIZED CHANNEL LIST */}
+      <section className="w-[37%] h-full flex flex-col border-r border-[#232329] bg-[#09090B] overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
+          <span className="font-tv-display text-sm md:text-base text-paper truncate pr-3">
+            {selectedCategoryLabel}
           </span>
-          <span className="font-tv-mono text-xs bg-volt text-ink font-extrabold px-2 py-0.5">
+          <span className="font-tv-mono text-xs text-muted shrink-0">
             {filteredChannels.length.toLocaleString()}
           </span>
         </div>
@@ -250,13 +345,13 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
         </div>
       </section>
 
-      {/* COLUMN 3 (45%): LIVE MINI-PLAYER PREVIEW + CURRENT/NEXT EPG DETAILS */}
-      <section className="w-[45%] h-full flex flex-col space-y-4 overflow-hidden">
-        {/* Top: Live Mini-Player Preview (16:9 framed, OK expands to fullscreen) */}
+      {/* ZONE 3 (40%): CINEMATIC LIVE PREVIEW + EDITORIAL EPG PANEL */}
+      <section className="w-[40%] h-full flex flex-col bg-[#09090B] p-6 overflow-hidden">
+        {/* Clean Unobstructed 16:9 Live Preview */}
         <div
           {...previewFocusProps}
-          className="tv-focusable-frame relative w-full bg-black border-[3px] border-paper shadow-brutal shrink-0"
-          style={{ aspectRatio: '16 / 9', maxHeight: '45%' }}
+          className="tv-focusable-frame relative w-full bg-black border border-[#232329] shrink-0"
+          style={{ aspectRatio: '16 / 9', maxHeight: '46%' }}
         >
           <VideoPlayer
             ref={playerRef}
@@ -269,67 +364,62 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
             onTracksChange={onTracksChange}
           />
 
-          {/* Top-Left Live Preview Stamp */}
+          {/* Quiet Top-Left Live Indicator */}
           <div className="absolute top-3 left-3 z-20 flex items-center space-x-2 pointer-events-none">
-            <span className="bg-coral text-ink border-2 border-ink font-tv-mono font-extrabold text-xs px-2 py-0.5 flex items-center">
-              <span className="w-2 h-2 bg-ink inline-block mr-1.5 animate-hard-blink" />
-              {previewStatus === 'playing' ? 'LIVE PREVIEW' : previewStatus.toUpperCase()}
+            <span className="bg-black/75 border border-white/10 text-paper font-tv-mono text-[11px] px-2 py-0.5 flex items-center">
+              <span className="w-1.5 h-1.5 bg-[#E11D48] inline-block mr-1.5 animate-hard-blink" />
+              {previewStatus === 'playing' ? 'LIVE' : previewStatus.toUpperCase()}
             </span>
             {telemetry && previewStatus === 'playing' && (
-              <span className="bg-obsidian/90 text-volt border-2 border-volt font-tv-mono font-bold text-xs px-2 py-0.5">
-                {telemetry.protocol} • {telemetry.height}P {telemetry.fps}FPS
+              <span className="bg-black/75 border border-white/10 text-muted font-tv-mono text-[11px] px-2 py-0.5">
+                {telemetry.height}p
               </span>
             )}
           </div>
 
-          {/* Bottom-Right Expand Hint */}
-          <div className="absolute bottom-3 right-3 z-20 bg-obsidian/90 border-2 border-paper text-paper font-tv-mono font-bold text-xs px-2.5 py-1 pointer-events-none">
-            [OK] EXPAND FULLSCREEN
+          {/* Quiet Bottom-Right OK Hint */}
+          <div className="absolute bottom-3 right-3 z-20 bg-black/75 border border-white/10 text-muted font-tv-mono text-[11px] px-2.5 py-0.5 pointer-events-none">
+            OK · Fullscreen
           </div>
         </div>
 
-        {/* Bottom: Current & Next EPG Details Card */}
-        <div className="flex-1 brutal-panel p-3.5 flex flex-col justify-between min-h-0 overflow-hidden">
+        {/* Clean Editorial Program Info */}
+        <div className="flex-1 pt-5 flex flex-col justify-between min-h-0 overflow-hidden">
           {currentInfoChannel && epg ? (
             <>
               <div className="min-h-0">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center space-x-2">
-                      <span className="bg-volt text-ink font-tv-mono font-extrabold text-xs px-2 py-0.5">
-                        CH {String(currentInfoChannel.number).padStart(3, '0')}
-                      </span>
-                      <span className="bg-obsidian border border-paper text-cyan font-tv-mono text-xs px-2 py-0.5">
-                        {currentInfoChannel.group}
-                      </span>
-                      <span className="bg-obsidian border border-gridline text-muted font-tv-mono text-xs px-2 py-0.5">
-                        {currentInfoChannel.resolution || currentInfoChannel.format.toUpperCase()}
-                      </span>
-                    </div>
-                    <h2
-                      className="font-tv-display text-paper leading-tight mt-1.5 truncate"
-                      style={{ fontSize: 'var(--text-title)' }}
-                    >
-                      {currentInfoChannel.name}
-                    </h2>
-                  </div>
+                <div className="flex items-center space-x-2.5 font-tv-mono text-xs text-muted">
+                  <span className="text-volt font-semibold">
+                    {String(currentInfoChannel.number).padStart(3, '0')}
+                  </span>
+                  <span>·</span>
+                  <span className="truncate">{currentInfoChannel.group}</span>
+                  <span>·</span>
+                  <span>{currentInfoChannel.resolution || currentInfoChannel.format.toUpperCase()}</span>
                 </div>
 
-                {/* NOW PLAYING Block */}
-                <div className="mt-2.5 bg-obsidian border-2 border-paper p-2.5">
-                  <div className="flex items-center justify-between font-tv-mono text-xs">
-                    <span className="text-volt font-extrabold">● ON NOW</span>
-                    <span className="text-paper font-bold">
-                      {formatClockTime(epg.current.start)} – {formatClockTime(epg.current.end)} ({Math.round(epg.progressPct)}%)
+                <h2
+                  className="font-tv-display text-paper leading-tight mt-1.5 truncate"
+                  style={{ fontSize: 'var(--text-title)' }}
+                >
+                  {currentInfoChannel.name}
+                </h2>
+
+                {/* Current Program */}
+                <div className="mt-4 pt-4 border-t border-[#1D1D23]">
+                  <div className="flex items-center justify-between font-tv-mono text-xs text-muted">
+                    <span className="text-paper font-medium">On now</span>
+                    <span>
+                      {formatClockTime(epg.current.start)} – {formatClockTime(epg.current.end)}
                     </span>
                   </div>
-                  <div className="font-tv-display text-base md:text-lg text-paper mt-0.5 truncate">
+                  <div className="font-tv-display text-base md:text-lg text-paper mt-1 truncate">
                     {epg.current.title}
                   </div>
-                  <p className="font-tv-mono text-xs text-muted mt-0.5 truncate">
+                  <p className="text-xs md:text-sm text-muted mt-1 line-clamp-2 leading-relaxed">
                     {epg.current.description}
                   </p>
-                  <div className="mt-2 w-full h-2.5 bg-panel border-2 border-paper overflow-hidden">
+                  <div className="mt-3 w-full h-[3px] bg-[#1F1F26] overflow-hidden">
                     <div
                       className="h-full bg-volt"
                       style={{ width: `${Math.round(epg.progressPct)}%` }}
@@ -337,53 +427,51 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                   </div>
                 </div>
 
-                {/* UP NEXT Block */}
-                <div className="mt-2 bg-panelAlt border-2 border-gridline px-3 py-1.5 flex items-center justify-between">
+                {/* Up Next */}
+                <div className="mt-3.5 flex items-center justify-between text-xs text-muted">
                   <div className="min-w-0 mr-3 flex items-center">
-                    <span className="font-tv-mono text-xs text-cyan font-bold mr-2 shrink-0">UP NEXT:</span>
-                    <span className="font-tv-display text-xs md:text-sm text-paper truncate">
-                      {epg.next.title}
+                    <span className="font-tv-mono uppercase tracking-wider text-[#666672] mr-2 shrink-0">
+                      Next
                     </span>
+                    <span className="truncate text-paper/80">{epg.next.title}</span>
                   </div>
-                  <span className="font-tv-mono text-xs text-muted shrink-0">
-                    {formatClockTime(epg.next.start)}
-                  </span>
+                  <span className="font-tv-mono shrink-0">{formatClockTime(epg.next.start)}</span>
                 </div>
               </div>
 
-              {/* Quick Actions */}
-              <div className="mt-2.5 pt-2.5 border-t-2 border-gridline grid grid-cols-3 gap-2.5 shrink-0">
+              {/* Clean Minimal Action Strip */}
+              <div className="mt-4 pt-4 border-t border-[#1D1D23] grid grid-cols-3 gap-2.5 shrink-0">
                 <BrutalButton
                   focusId="preview-watch-btn"
                   scope={scope}
                   variant="volt"
                   onPress={() => onTuneChannel(currentInfoChannel, true)}
-                  className="py-2 text-xs md:text-sm justify-center"
+                  className="py-2.5 text-xs md:text-sm justify-center"
                 >
-                  ▶ FULLSCREEN
+                  Watch
                 </BrutalButton>
                 <BrutalButton
                   focusId="preview-fav-btn"
                   scope={scope}
                   variant={favoritesSet.has(currentInfoChannel.id) ? 'coral' : 'default'}
                   onPress={() => onToggleFavorite(currentInfoChannel)}
-                  className="py-2 text-xs md:text-sm justify-center"
+                  className="py-2.5 text-xs md:text-sm justify-center"
                 >
-                  {favoritesSet.has(currentInfoChannel.id) ? '★ FAVORITED' : '☆ FAVORITE'}
+                  {favoritesSet.has(currentInfoChannel.id) ? '★ Saved' : '☆ Favorite'}
                 </BrutalButton>
                 <BrutalButton
                   focusId="preview-epg-btn"
                   scope={scope}
-                  variant="cyan"
+                  variant="default"
                   onPress={onOpenEpg}
-                  className="py-2 text-xs md:text-sm justify-center"
+                  className="py-2.5 text-xs md:text-sm justify-center"
                 >
-                  ⊞ EPG GUIDE
+                  Guide
                 </BrutalButton>
               </div>
             </>
           ) : (
-            <div className="font-tv-mono text-muted text-sm">SELECT A CHANNEL TO PREVIEW</div>
+            <div className="font-tv-mono text-muted text-sm">Select a channel to preview</div>
           )}
         </div>
       </section>
