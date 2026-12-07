@@ -356,6 +356,11 @@ async function fetchSingleM3UUrl(targetUrl: string): Promise<Channel[]> {
   }
 
   if (!response.ok) {
+    if (response.status === 403) {
+      throw new Error(
+        'HTTP 403: Your IPTV provider blocks cloud/datacenter IPs on the web proxy. Use "Upload .M3U File" to load your file directly from your device, or open this URL on your LG TV.'
+      );
+    }
     throw new Error(`Server returned HTTP ${response.status} (${response.statusText})`);
   }
 
