@@ -1,7 +1,7 @@
 /**
  * VOLT // TV Companion Sync URL & Persistent TV Device Code
  */
-const DEFAULT_PRODUCTION_COMPANION_URL = 'https://volt-iptv-webos-5yoo.vercel.app';
+const DEFAULT_PRODUCTION_COMPANION_URL = 'https://iptv.flaviojmendes.com';
 const LS_DEVICE_CODE = 'volt_tv_device_code_v1';
 const LS_SYNC_REVISION = 'volt_tv_sync_revision_v1';
 
