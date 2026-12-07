@@ -7,6 +7,7 @@ import {
   EpgProgram,
   PlayerTrack,
   PlaylistMeta,
+  SeriesShow,
   StreamTelemetry,
   XtreamCredentials,
 } from './types/iptv';
@@ -33,10 +34,22 @@ import {
   fetchM3UPlaylist,
   fetchXtreamPlaylist,
   parseM3U,
+  upgradeToHlsOutputIfApplicable,
   upgradeToM3uPlusIfApplicable,
 } from './services/parsers';
+import {
+  buildCleanGroups,
+  buildSearchIndex,
+  buildSeriesCatalog,
+  GroupSummary,
+  SearchIndexEntry,
+} from './utils/catalog';
 import { getCompanionBaseUrl, getOrCreateTvDeviceCode, setLastSyncedRevision } from './config/companion';
-import { SpatialNavigationProvider, useSpatialNavigation } from './navigation/SpatialNavigation';
+import {
+  BackEventContext,
+  SpatialNavigationProvider,
+  useSpatialNavigation,
+} from './navigation/SpatialNavigation';
 import {
   AudioSubtitleModal,
   BrutalToast,
@@ -48,6 +61,8 @@ import {
 import { VideoPlayerHandle } from './components/VideoPlayer';
 import { OnboardingView } from './views/OnboardingView';
 import { LiveTVView } from './views/LiveTVView';
+import { MoviesView } from './views/MoviesView';
+import { SeriesView } from './views/SeriesView';
 import { FullscreenPlayerView } from './views/FullscreenPlayerView';
 import { EpgGuideView } from './views/EpgGuideView';
 import { SearchView } from './views/SearchView';
@@ -73,6 +88,13 @@ interface AppShellProps {
   playlists: PlaylistMeta[];
   activePlaylist: PlaylistMeta | null;
   channels: Channel[];
+  liveChannels: Channel[];
+  movieChannels: Channel[];
+  seriesShows: SeriesShow[];
+  seriesGroups: GroupSummary[];
+  selectedSeriesShow: SeriesShow | null;
+  searchIndex: SearchIndexEntry[];
+  quickSearchTopics: string[];
   epgMap: Record<string, EpgProgram[]>;
   activeChannel: Channel | null;
   favoritesSet: Set<string>;
@@ -87,6 +109,8 @@ interface AppShellProps {
   toastMsg: string | null;
   fullscreenPlayerRef: React.RefObject<VideoPlayerHandle>;
   onSelectView: (view: AppView) => void;
+  onSelectSeriesShow: (show: SeriesShow | null) => void;
+  onOpenSeriesShowFromSearch: (show: SeriesShow) => void;
   onLoadDemo: () => void;
   onLoadStressTest: () => void;
   onImportM3UUrl: (url: string, name?: string) => void;
@@ -113,7 +137,6 @@ interface AppShellProps {
 const AppShell: React.FC<AppShellProps> = (props) => {
   const { setFocus } = useSpatialNavigation();
 
-  // Focus initial modal CTA when modals open
   useEffect(() => {
     if (props.audioModalOpen) {
       window.setTimeout(() => setFocus('modal-audio-close', { scroll: false }), 40);
@@ -126,7 +149,6 @@ const AppShell: React.FC<AppShellProps> = (props) => {
     }
   }, [props.exitModalOpen, setFocus]);
 
-  // Focus Demo CTA on onboarding view
   useEffect(() => {
     if (props.activeView === 'onboarding' && !props.isFullscreen) {
       window.setTimeout(() => setFocus('onboard-demo-btn', { scroll: false }), 60);
@@ -136,12 +158,11 @@ const AppShell: React.FC<AppShellProps> = (props) => {
   const numericMatchedChannel = useMemo(() => {
     if (!props.numericDigits) return null;
     const num = parseInt(props.numericDigits, 10);
-    return props.channels.find((c) => c.number === num) || null;
-  }, [props.numericDigits, props.channels]);
+    return props.liveChannels.find((c) => c.number === num) || props.channels.find((c) => c.number === num) || null;
+  }, [props.numericDigits, props.liveChannels, props.channels]);
 
   return (
-    <div className="w-screen h-screen flex flex-col bg-obsidian text-paper overflow-hidden select-none">
-      {/* Main Chrome (Hidden while Fullscreen Player covers viewport) */}
+    <div className="w-screen h-screen flex flex-col bg-[#09090B] text-paper overflow-hidden select-none">
       {!props.isFullscreen && (
         <>
           <TopNavBar
@@ -150,6 +171,9 @@ const AppShell: React.FC<AppShellProps> = (props) => {
             nowMs={props.nowMs}
             activePlaylist={props.activePlaylist}
             channelCount={props.channels.length}
+            liveCount={props.liveChannels.length}
+            movieCount={props.movieChannels.length}
+            seriesShowCount={props.seriesShows.length}
           />
 
           <main className="flex-1 min-h-0 overflow-hidden relative">
@@ -171,7 +195,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
 
             {props.activeView === 'live' && (
               <LiveTVView
-                channels={props.channels}
+                channels={props.liveChannels.length > 0 ? props.liveChannels : props.channels}
                 epgMap={props.epgMap}
                 nowMs={props.nowMs}
                 favoritesSet={props.favoritesSet}
@@ -187,9 +211,33 @@ const AppShell: React.FC<AppShellProps> = (props) => {
               />
             )}
 
+            {props.activeView === 'movies' && (
+              <MoviesView
+                movies={props.movieChannels}
+                favoritesSet={props.favoritesSet}
+                recentChannelIds={props.recentChannelIds}
+                onPlayMovie={(m) => props.onTuneChannel(m, true)}
+                onToggleFavorite={(m) => props.onToggleFavorite(m)}
+                scope="root"
+              />
+            )}
+
+            {props.activeView === 'series' && (
+              <SeriesView
+                shows={props.seriesShows}
+                groups={props.seriesGroups}
+                selectedShow={props.selectedSeriesShow}
+                favoritesSet={props.favoritesSet}
+                onSelectShow={props.onSelectSeriesShow}
+                onPlayEpisode={(ep) => props.onTuneChannel(ep, true)}
+                onToggleFavorite={(ch) => props.onToggleFavorite(ch)}
+                scope="root"
+              />
+            )}
+
             {props.activeView === 'epg' && (
               <EpgGuideView
-                channels={props.channels}
+                channels={props.liveChannels.length > 0 ? props.liveChannels : props.channels}
                 epgMap={props.epgMap}
                 nowMs={props.nowMs}
                 activeChannelId={props.activeChannel?.id || null}
@@ -200,11 +248,13 @@ const AppShell: React.FC<AppShellProps> = (props) => {
 
             {props.activeView === 'search' && (
               <SearchView
-                channels={props.channels}
+                searchIndex={props.searchIndex}
                 epgMap={props.epgMap}
                 nowMs={props.nowMs}
                 favoritesSet={props.favoritesSet}
+                quickTopics={props.quickSearchTopics}
                 onTuneChannel={props.onTuneChannel}
+                onOpenSeriesShow={props.onOpenSeriesShowFromSearch}
                 scope="root"
               />
             )}
@@ -219,7 +269,6 @@ const AppShell: React.FC<AppShellProps> = (props) => {
         </>
       )}
 
-      {/* Fullscreen Player + Auto-Hiding OSD */}
       {props.isFullscreen && props.activeChannel && (
         <FullscreenPlayerView
           channel={props.activeChannel}
@@ -244,7 +293,6 @@ const AppShell: React.FC<AppShellProps> = (props) => {
         />
       )}
 
-      {/* Global Overlays */}
       <NumericZapHud digits={props.numericDigits} matchedChannel={numericMatchedChannel} />
 
       <AudioSubtitleModal
@@ -278,6 +326,7 @@ export const App: React.FC = () => {
   );
 
   const [activeView, setActiveView] = useState<AppView>('onboarding');
+  const [selectedSeriesShow, setSelectedSeriesShow] = useState<SeriesShow | null>(null);
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [osdVisible, setOsdVisible] = useState<boolean>(true);
@@ -291,10 +340,10 @@ export const App: React.FC = () => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [audioTracks, setAudioTracks] = useState<PlayerTrack[]>([
-    { id: 0, label: 'DEFAULT STEREO (AAC)', lang: 'en', active: true },
+    { id: 0, label: 'Default Stereo (AAC)', lang: 'en', active: true },
   ]);
   const [subtitleTracks, setSubtitleTracks] = useState<PlayerTrack[]>([
-    { id: -1, label: 'OFF (DISABLED)', active: true },
+    { id: -1, label: 'Off', active: true },
   ]);
 
   const fullscreenPlayerRef = useRef<VideoPlayerHandle | null>(null);
@@ -304,47 +353,84 @@ export const App: React.FC = () => {
 
   const favoritesSet = useMemo(() => new Set(favorites), [favorites]);
 
+  // Partition playlist cleanly into Live TV, Movies, and deduplicated Series Shows
+  const { liveChannels, movieChannels, seriesShows, seriesGroups, searchIndex, quickSearchTopics } =
+    useMemo(() => {
+      const live: Channel[] = [];
+      const movies: Channel[] = [];
+      const seriesEps: Channel[] = [];
+
+      for (let i = 0; i < channels.length; i++) {
+        const c = channels[i];
+        if (c.kind === 'movie') movies.push(c);
+        else if (c.kind === 'series') seriesEps.push(c);
+        else live.push(c);
+      }
+
+      const { shows, groups: sGroups } = buildSeriesCatalog(seriesEps);
+      const index = buildSearchIndex(channels, shows);
+
+      const { groups: liveGrps } = buildCleanGroups(live, 'live');
+      const topics = liveGrps
+        .filter((g) => g.label.toLowerCase() !== 'general' && g.label.toLowerCase() !== 'adult')
+        .slice(0, 6)
+        .map((g) => g.label);
+      if (movies.length > 0) topics.push('4K');
+      if (shows.length > 0 && sGroups[0]) topics.push(sGroups[0].label);
+
+      return {
+        liveChannels: live,
+        movieChannels: movies,
+        seriesShows: shows,
+        seriesGroups: sGroups,
+        searchIndex: index,
+        quickSearchTopics: Array.from(new Set(topics)).slice(0, 8),
+      };
+    }, [channels]);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
   }, []);
 
-  // Live 1-second TV wall-clock ticker
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Persist settings whenever updated
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
 
-  // Helper to commit a playlist to IndexedDB + activate Live TV
   const activatePlaylistData = useCallback(
     async (meta: PlaylistMeta, list: Channel[], epg: Record<string, EpgProgram[]>) => {
-      await savePlaylistBundle(meta, list, epg);
+      try {
+        await savePlaylistBundle(meta, list, epg);
+      } catch {
+        // Keep working in-memory even if TV IndexedDB quota is tight on huge playlists
+      }
       const updatedList = await listPlaylists();
-      setPlaylists(updatedList);
+      setPlaylists(updatedList.length > 0 ? updatedList : [meta]);
       setChannels(list);
       setEpgMap(epg);
-      const first = list[0] || null;
-      setActiveChannel(first);
+      const firstLive = list.find((c) => c.kind === 'live') || list[0] || null;
+      setActiveChannel(firstLive);
+      setSelectedSeriesShow(null);
       setSettings((prev) => ({
         ...prev,
         activePlaylistId: meta.id,
-        lastChannelId: first?.id || null,
+        lastChannelId: firstLive?.id || null,
       }));
       setActiveView('live');
       setIsFullscreen(false);
       setPlaylistError(null);
-      showToast(`LOADED ${meta.name} (${list.length.toLocaleString()} CH)`);
+      showToast(`Loaded ${meta.name} (${list.length.toLocaleString()} items)`);
     },
     [showToast]
   );
 
-  // Hydrate saved playlists from IndexedDB on boot
+  // Hydrate saved playlists from IndexedDB on boot + auto-upgrade v4 (m3u_plus + live/movie/series)
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -367,38 +453,37 @@ export const App: React.FC = () => {
           setChannels(chList);
           setEpgMap(epg);
           const restored =
-            chList.find((c) => c.id === settings.lastChannelId) || chList[0];
+            chList.find((c) => c.id === settings.lastChannelId) ||
+            chList.find((c) => c.kind === 'live') ||
+            chList[0];
           setActiveChannel(restored);
           setActiveView('live');
 
-          // One-time automatic re-parse & m3u_plus upgrade if cached playlist lacks categories
+          // Auto-upgrade cached playlist once to v4 (m3u_plus + m3u8 + smart bare-M3U categories)
           const activeMeta = saved.find((p) => p.id === targetId);
-          const distinctExistingGroups = new Set(
+          const distinctGroups = new Set(
             chList.map((c) => (c.group || 'General').trim().toLowerCase())
           );
-          const needsM3uPlusUpgrade =
-            Boolean(activeMeta?.url) &&
-            upgradeToM3uPlusIfApplicable(activeMeta!.url!) !== activeMeta!.url!;
-          const lacksRealGroups =
-            chList.length > 0 &&
-            (distinctExistingGroups.size <= 1 ||
-              Array.from(distinctExistingGroups).every((g) =>
-                ['general', 'live tv', 'movies', 'series'].includes(g)
-              ));
-          const parserVer = localStorage.getItem('volt_parser_ver');
+          const needsUpgrade =
+            localStorage.getItem('volt_parser_ver') !== 'v4' &&
+            activeMeta?.sourceType !== 'demo' &&
+            activeMeta?.sourceType !== 'stress_test' &&
+            (distinctGroups.size <= 3 ||
+              (Boolean(activeMeta?.url) &&
+                upgradeToHlsOutputIfApplicable(activeMeta!.url!) !== activeMeta!.url!));
 
-          if ((needsM3uPlusUpgrade || lacksRealGroups) && parserVer !== 'v3') {
-            localStorage.setItem('volt_parser_ver', 'v3');
+          if (needsUpgrade && activeMeta) {
+            localStorage.setItem('volt_parser_ver', 'v4');
             (async () => {
               try {
                 let reparsed: Channel[] | null = null;
-                let effectiveUrl = activeMeta?.url;
+                let effectiveUrl = activeMeta.url;
 
-                if (activeMeta?.sourceType === 'm3u_url' && activeMeta.url) {
-                  effectiveUrl = upgradeToM3uPlusIfApplicable(activeMeta.url);
+                if (activeMeta.sourceType === 'm3u_url' && activeMeta.url) {
+                  effectiveUrl = upgradeToHlsOutputIfApplicable(activeMeta.url);
                   reparsed = await fetchM3UPlaylist(activeMeta.url);
                 } else if (
-                  activeMeta?.sourceType === 'xtream' &&
+                  activeMeta.sourceType === 'xtream' &&
                   activeMeta.xtreamServer &&
                   activeMeta.xtreamUsername &&
                   activeMeta.xtreamPassword
@@ -421,11 +506,16 @@ export const App: React.FC = () => {
                     if (newest) {
                       if (data.device?.revision) setLastSyncedRevision(data.device.revision);
                       if (newest.type === 'm3u_url' && newest.url) {
-                        effectiveUrl = upgradeToM3uPlusIfApplicable(newest.url);
+                        effectiveUrl = upgradeToHlsOutputIfApplicable(newest.url);
                         reparsed = await fetchM3UPlaylist(newest.url);
                       } else if (newest.type === 'm3u_text' && newest.text) {
                         reparsed = parseM3U(newest.text, 'raw');
-                      } else if (newest.type === 'xtream' && newest.serverUrl && newest.username && newest.password) {
+                      } else if (
+                        newest.type === 'xtream' &&
+                        newest.serverUrl &&
+                        newest.username &&
+                        newest.password
+                      ) {
                         reparsed = await fetchXtreamPlaylist({
                           serverUrl: newest.serverUrl,
                           username: newest.username,
@@ -437,31 +527,35 @@ export const App: React.FC = () => {
                   }
                 }
 
-                if (mounted && reparsed && reparsed.length > 0 && activeMeta) {
-                  const nextEpg = generateEpgForChannels(reparsed, 200);
+                if (mounted && reparsed && reparsed.length > 0) {
+                  const liveOnly = reparsed.filter((c) => c.kind === 'live');
+                  const nextEpg = generateEpgForChannels(liveOnly, 200);
                   const updatedMeta: PlaylistMeta = {
                     ...activeMeta,
                     url: effectiveUrl || activeMeta.url,
                     channelCount: reparsed.length,
                     updatedAt: Date.now(),
                   };
-                  await savePlaylistBundle(updatedMeta, reparsed, nextEpg);
+                  try {
+                    await savePlaylistBundle(updatedMeta, reparsed, nextEpg);
+                  } catch {
+                    // non-fatal
+                  }
                   if (!mounted) return;
                   setChannels(reparsed);
                   setEpgMap(nextEpg);
-                  setActiveChannel(reparsed[0]);
-                  const distinctGroups = new Set(reparsed.map((c) => c.group)).size;
-                  showToast(`Loaded ${distinctGroups} groups (${reparsed.length.toLocaleString()} ch)`);
+                  setActiveChannel(liveOnly[0] || reparsed[0]);
+                  const grpCount = new Set(liveOnly.map((c) => c.group)).size;
+                  showToast(`Organized ${grpCount} live groups · ${reparsed.length.toLocaleString()} items`);
                 }
               } catch {
-                // Non-fatal; user can also reload manually in Playlists
+                // Non-fatal
               }
             })();
           }
           return;
         }
       }
-      // First boot with no saved playlist: stay on Onboarding with one-click Demo button
       setActiveView('onboarding');
     })();
     return () => {
@@ -470,7 +564,6 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // OSD 4-second auto-hide watchdog in Fullscreen mode
   const pokeOsd = useCallback(() => {
     if (!isFullscreen) return;
     setOsdVisible(true);
@@ -491,7 +584,6 @@ export const App: React.FC = () => {
     };
   }, [isFullscreen, pokeOsd]);
 
-  // Playlist Import Actions
   const handleLoadDemo = useCallback(async () => {
     setLoadingPlaylist(true);
     setPlaylistError(null);
@@ -499,7 +591,7 @@ export const App: React.FC = () => {
       const epg = generateEpgForChannels(DEMO_CHANNELS);
       const meta: PlaylistMeta = {
         id: 'demo-fta-v1',
-        name: 'FREE-TO-AIR DEMO STREAMS',
+        name: 'Free-to-Air Demo Streams',
         sourceType: 'demo',
         channelCount: DEMO_CHANNELS.length,
         updatedAt: Date.now(),
@@ -520,7 +612,7 @@ export const App: React.FC = () => {
       const epg = generateEpgForChannels(stressChannels, 120);
       const meta: PlaylistMeta = {
         id: 'stress-12k-v1',
-        name: '12,000 CH STRESS TEST',
+        name: '12,000 CH Stress Test',
         sourceType: 'stress_test',
         channelCount: stressChannels.length,
         updatedAt: Date.now(),
@@ -539,15 +631,17 @@ export const App: React.FC = () => {
       setPlaylistError(null);
       try {
         const list = await fetchM3UPlaylist(url);
-        const epg = generateEpgForChannels(list, 200);
+        const liveOnly = list.filter((c) => c.kind === 'live');
+        const epg = generateEpgForChannels(liveOnly, 200);
         const meta: PlaylistMeta = {
           id: `m3u-${Date.now()}`,
-          name: (name || 'M3U PLAYLIST').toUpperCase(),
+          name: (name || 'IPTV Playlist').trim(),
           sourceType: 'm3u_url',
-          url: upgradeToM3uPlusIfApplicable(url.trim()),
+          url: upgradeToHlsOutputIfApplicable(upgradeToM3uPlusIfApplicable(url.trim())),
           channelCount: list.length,
           updatedAt: Date.now(),
         };
+        localStorage.setItem('volt_parser_ver', 'v4');
         await activatePlaylistData(meta, list, epg);
       } catch (err: any) {
         setPlaylistError(err?.message || 'Failed to fetch M3U URL');
@@ -567,14 +661,16 @@ export const App: React.FC = () => {
         if (list.length === 0) {
           throw new Error('No valid #EXTINF stream URLs found in pasted M3U text.');
         }
-        const epg = generateEpgForChannels(list, 200);
+        const liveOnly = list.filter((c) => c.kind === 'live');
+        const epg = generateEpgForChannels(liveOnly, 200);
         const meta: PlaylistMeta = {
           id: `raw-${Date.now()}`,
-          name: (name || 'PASTED M3U').toUpperCase(),
+          name: (name || 'Uploaded M3U').trim(),
           sourceType: 'm3u_text',
           channelCount: list.length,
           updatedAt: Date.now(),
         };
+        localStorage.setItem('volt_parser_ver', 'v4');
         await activatePlaylistData(meta, list, epg);
       } catch (err: any) {
         setPlaylistError(err?.message || 'Failed to parse M3U text');
@@ -591,10 +687,11 @@ export const App: React.FC = () => {
       setPlaylistError(null);
       try {
         const list = await fetchXtreamPlaylist(creds);
-        const epg = generateEpgForChannels(list, 200);
+        const liveOnly = list.filter((c) => c.kind === 'live');
+        const epg = generateEpgForChannels(liveOnly, 200);
         const meta: PlaylistMeta = {
           id: `xt-${Date.now()}`,
-          name: (creds.playlistName || `XTREAM (${creds.username})`).toUpperCase(),
+          name: (creds.playlistName || `Xtream (${creds.username})`).trim(),
           sourceType: 'xtream',
           xtreamServer: creds.serverUrl,
           xtreamUsername: creds.username,
@@ -602,6 +699,7 @@ export const App: React.FC = () => {
           channelCount: list.length,
           updatedAt: Date.now(),
         };
+        localStorage.setItem('volt_parser_ver', 'v4');
         await activatePlaylistData(meta, list, epg);
       } catch (err: any) {
         setPlaylistError(err?.message || 'Xtream login failed');
@@ -618,8 +716,9 @@ export const App: React.FC = () => {
       const [chList, epg] = await Promise.all([loadPlaylistChannels(id), loadPlaylistEpg(id)]);
       setChannels(chList);
       setEpgMap(epg);
-      const first = chList[0] || null;
+      const first = chList.find((c) => c.kind === 'live') || chList[0] || null;
       setActiveChannel(first);
+      setSelectedSeriesShow(null);
       setSettings((prev) => ({
         ...prev,
         activePlaylistId: id,
@@ -627,7 +726,7 @@ export const App: React.FC = () => {
       }));
       setActiveView('live');
       setLoadingPlaylist(false);
-      showToast(`SWITCHED PLAYLIST (${chList.length.toLocaleString()} CH)`);
+      showToast(`Switched playlist (${chList.length.toLocaleString()} items)`);
     },
     [showToast]
   );
@@ -641,14 +740,14 @@ export const App: React.FC = () => {
         setChannels([]);
         setEpgMap({});
         setActiveChannel(null);
+        setSelectedSeriesShow(null);
         setSettings((prev) => ({ ...prev, activePlaylistId: null, lastChannelId: null }));
       }
-      showToast('PLAYLIST REMOVED');
+      showToast('Playlist removed');
     },
     [settings.activePlaylistId, showToast]
   );
 
-  // Tune to a channel (optionally opening fullscreen)
   const handleTuneChannel = useCallback(
     (ch: Channel, goFullscreen: boolean) => {
       setActiveChannel(ch);
@@ -665,47 +764,45 @@ export const App: React.FC = () => {
     [settings.activePlaylistId]
   );
 
-  // Channel Up / Down Zapping (works in Fullscreen AND Live TV)
   const handleChannelStep = useCallback(
     (delta: 1 | -1) => {
-      if (channels.length === 0) return;
-      const curIdx = activeChannel
-        ? channels.findIndex((c) => c.id === activeChannel.id)
-        : 0;
-      const nextIdx = (curIdx + delta + channels.length) % channels.length;
-      const nextCh = channels[nextIdx];
+      const pool = liveChannels.length > 0 ? liveChannels : channels;
+      if (pool.length === 0) return;
+      const curIdx = activeChannel ? pool.findIndex((c) => c.id === activeChannel.id) : 0;
+      const safeIdx = curIdx >= 0 ? curIdx : 0;
+      const nextIdx = (safeIdx + delta + pool.length) % pool.length;
+      const nextCh = pool[nextIdx];
       handleTuneChannel(nextCh, isFullscreen);
       if (isFullscreen) pokeOsd();
-      showToast(`CH ${String(nextCh.number).padStart(3, '0')} // ${nextCh.name}`);
+      showToast(`CH ${String(nextCh.number).padStart(3, '0')} · ${nextCh.name}`);
     },
-    [channels, activeChannel, handleTuneChannel, isFullscreen, pokeOsd, showToast]
+    [liveChannels, channels, activeChannel, handleTuneChannel, isFullscreen, pokeOsd, showToast]
   );
 
-  // Numeric Direct Channel Entry (0-9, auto-tunes after 1.5s)
   const handleDigitPress = useCallback(
     (digit: string) => {
-      if (channels.length === 0) return;
+      const pool = liveChannels.length > 0 ? liveChannels : channels;
+      if (pool.length === 0) return;
       setNumericDigits((prev) => {
         const next = (prev + digit).slice(0, 5);
         if (digitTimerRef.current !== null) window.clearTimeout(digitTimerRef.current);
         digitTimerRef.current = window.setTimeout(() => {
           const num = parseInt(next, 10);
-          const match = channels.find((c) => c.number === num);
+          const match = pool.find((c) => c.number === num) || channels.find((c) => c.number === num);
           setNumericDigits('');
           if (match) {
             handleTuneChannel(match, isFullscreen || activeView === 'live');
-            showToast(`TUNED CH ${String(match.number).padStart(3, '0')} // ${match.name}`);
+            showToast(`Tuned CH ${String(match.number).padStart(3, '0')} · ${match.name}`);
           } else {
-            showToast(`CHANNEL ${num} NOT FOUND`);
+            showToast(`Channel ${num} not found`);
           }
         }, 1500);
         return next;
       });
     },
-    [channels, handleTuneChannel, isFullscreen, activeView, showToast]
+    [liveChannels, channels, handleTuneChannel, isFullscreen, activeView, showToast]
   );
 
-  // Favorite Toggle
   const handleToggleFavorite = useCallback(
     (ch: Channel | null) => {
       if (!ch) return;
@@ -713,27 +810,26 @@ export const App: React.FC = () => {
         const exists = prev.includes(ch.id);
         const next = exists ? prev.filter((id) => id !== ch.id) : [ch.id, ...prev];
         saveFavorites(next);
-        showToast(exists ? `REMOVED FROM FAVORITES: ${ch.name}` : `ADDED TO FAVORITES: ${ch.name}`);
+        showToast(exists ? `Removed favorite: ${ch.name}` : `Saved to favorites: ${ch.name}`);
         return next;
       });
     },
     [showToast]
   );
 
-  // Aspect Ratio Cycle
   const handleCycleAspectRatio = useCallback(() => {
     setSettings((prev) => {
       const idx = ASPECT_MODES.indexOf(prev.aspectRatio);
       const next = ASPECT_MODES[(idx + 1) % ASPECT_MODES.length];
-      showToast(`ASPECT RATIO: ${next.toUpperCase()}`);
+      showToast(`Aspect ratio: ${next}`);
       return { ...prev, aspectRatio: next };
     });
   }, [showToast]);
 
-  // Select Top View (auto-loads Demo streams if entering Live/EPG/Search with 0 channels)
   const handleSelectView = useCallback(
     (view: AppView) => {
       setIsFullscreen(false);
+      if (view !== 'series') setSelectedSeriesShow(null);
       if (view !== 'onboarding' && channels.length === 0) {
         handleLoadDemo().then(() => setActiveView(view));
         return;
@@ -743,7 +839,12 @@ export const App: React.FC = () => {
     [channels.length, handleLoadDemo]
   );
 
-  // LG Color Buttons (Red=Fav, Green=EPG, Yellow=Audio/Subs, Blue=Search)
+  const handleOpenSeriesShowFromSearch = useCallback((show: SeriesShow) => {
+    setIsFullscreen(false);
+    setSelectedSeriesShow(show);
+    setActiveView('series');
+  }, []);
+
   const handleColorKey = useCallback(
     (color: 'RED' | 'GREEN' | 'YELLOW' | 'BLUE') => {
       if (color === 'RED') {
@@ -761,34 +862,50 @@ export const App: React.FC = () => {
     [activeChannel, activeView, handleSelectView, handleToggleFavorite, isFullscreen]
   );
 
-  // Back Key (461 on webOS): Cleanly unwind overlays -> minimize fullscreen -> return to Live -> exit modal
-  const handleBack = useCallback(() => {
-    if (exitModalOpen) {
-      setExitModalOpen(false);
-      return;
-    }
-    if (audioModalOpen) {
-      setAudioModalOpen(false);
-      return;
-    }
-    if (isFullscreen) {
-      setIsFullscreen(false);
-      setActiveView('live');
-      return;
-    }
-    if (activeView !== 'live' && channels.length > 0) {
-      setActiveView('live');
-      return;
-    }
-    setExitModalOpen(true);
-  }, [exitModalOpen, audioModalOpen, isFullscreen, activeView, channels.length]);
+  /**
+   * Exact Two-Step Living Room BACK Button Flow (keyCode 461):
+   * 1. Close open modal (Exit -> Audio/Subs)
+   * 2. Exit Fullscreen Player back to current view
+   * 3. Exit Series Show Detail back to Series Grid
+   * 4. If focus is inside page content (channels, groups, movies, series, search, etc.),
+   *    jump focus straight up to the active Top Nav Tab (`nav-${activeView}`)
+   * 5. If focus is ALREADY on the Top Nav Bar, open the Exit Confirmation Modal!
+   */
+  const handleBack = useCallback(
+    (ctx: BackEventContext) => {
+      if (exitModalOpen) {
+        setExitModalOpen(false);
+        return;
+      }
+      if (audioModalOpen) {
+        setAudioModalOpen(false);
+        return;
+      }
+      if (isFullscreen) {
+        setIsFullscreen(false);
+        return;
+      }
+      if (activeView === 'series' && selectedSeriesShow) {
+        setSelectedSeriesShow(null);
+        return;
+      }
+      if (ctx.focusedGroup !== 'top-nav') {
+        ctx.setFocus(`nav-${activeView}`, { scroll: false });
+        return;
+      }
+      setExitModalOpen(true);
+    },
+    [exitModalOpen, audioModalOpen, isFullscreen, activeView, selectedSeriesShow]
+  );
 
   const handleConfirmExit = useCallback(() => {
     setExitModalOpen(false);
     if (window.webOS && typeof window.webOS.platformBack === 'function') {
       window.webOS.platformBack();
+    } else if (typeof window.close === 'function') {
+      window.close();
     }
-    showToast('webOS EXIT SIGNAL SENT');
+    showToast('Exiting VOLT...');
   }, [showToast]);
 
   const activeScope = exitModalOpen
@@ -823,15 +940,14 @@ export const App: React.FC = () => {
       onStop={() => {
         if (isFullscreen) {
           setIsFullscreen(false);
-          setActiveView('live');
-          showToast('PLAYBACK STOPPED');
+          showToast('Playback stopped');
         }
       }}
       onSeekDelta={(seconds) => {
         if (isFullscreen) {
           fullscreenPlayerRef.current?.seekBy(seconds);
           pokeOsd();
-          showToast(seconds > 0 ? `FORWARD +${seconds}S` : `REWIND ${seconds}S`);
+          showToast(seconds > 0 ? `Forward +${seconds}s` : `Rewind ${seconds}s`);
         }
       }}
       onAnyActivity={pokeOsd}
@@ -846,6 +962,13 @@ export const App: React.FC = () => {
         playlists={playlists}
         activePlaylist={activePlaylist}
         channels={channels}
+        liveChannels={liveChannels}
+        movieChannels={movieChannels}
+        seriesShows={seriesShows}
+        seriesGroups={seriesGroups}
+        selectedSeriesShow={selectedSeriesShow}
+        searchIndex={searchIndex}
+        quickSearchTopics={quickSearchTopics}
         epgMap={epgMap}
         activeChannel={activeChannel}
         favoritesSet={favoritesSet}
@@ -860,6 +983,8 @@ export const App: React.FC = () => {
         toastMsg={toastMsg}
         fullscreenPlayerRef={fullscreenPlayerRef}
         onSelectView={handleSelectView}
+        onSelectSeriesShow={setSelectedSeriesShow}
+        onOpenSeriesShowFromSearch={handleOpenSeriesShowFromSearch}
         onLoadDemo={handleLoadDemo}
         onLoadStressTest={handleLoadStressTest}
         onImportM3UUrl={handleImportM3UUrl}
@@ -875,16 +1000,15 @@ export const App: React.FC = () => {
         onSelectAudioTrack={(id) => {
           fullscreenPlayerRef.current?.setAudioTrack(id);
           setAudioTracks((prev) => prev.map((t) => ({ ...t, active: t.id === id })));
-          showToast('AUDIO TRACK UPDATED');
+          showToast('Audio track updated');
         }}
         onSelectSubtitleTrack={(id) => {
           fullscreenPlayerRef.current?.setSubtitleTrack(id);
           setSubtitleTracks((prev) => prev.map((t) => ({ ...t, active: t.id === id })));
-          showToast(id === -1 ? 'SUBTITLES OFF' : 'SUBTITLES UPDATED');
+          showToast(id === -1 ? 'Subtitles off' : 'Subtitles updated');
         }}
         onMinimizeFullscreen={() => {
           setIsFullscreen(false);
-          setActiveView('live');
         }}
         onChannelStep={handleChannelStep}
         onColorKey={handleColorKey}
@@ -892,8 +1016,8 @@ export const App: React.FC = () => {
         onConfirmExit={handleConfirmExit}
         onTelemetryChange={() => {}}
         onTracksChange={(aud, sub) => {
-          setAudioTracks(aud);
-          setSubtitleTracks(sub);
+          if (aud.length > 0) setAudioTracks(aud);
+          if (sub.length > 0) setSubtitleTracks(sub);
         }}
       />
     </SpatialNavigationProvider>

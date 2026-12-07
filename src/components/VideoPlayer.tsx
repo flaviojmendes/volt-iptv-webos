@@ -339,6 +339,23 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       video.addEventListener('waiting', onWaiting);
       video.addEventListener('error', onVideoError);
 
+      // On retry #1, automatically try the HLS .m3u8 twin of raw MPEG-TS or extensionless XUI live URLs
+      // (e.g. `http://host:80/user/pass/426067` -> `http://host:80/live/user/pass/426067.m3u8`)
+      let activeStreamUrl = channel.url;
+      if (retryCountRef.current === 1) {
+        if (/\.ts(?:\?|$)/i.test(channel.url)) {
+          activeStreamUrl = channel.url.replace(/\.ts(\?|$)/i, '.m3u8$1');
+        } else if (
+          channel.kind === 'live' &&
+          !/\.(?:m3u8|mp4|mkv|webm|avi)(?:\?|$)/i.test(channel.url)
+        ) {
+          const xuiMatch = channel.url.match(/^(https?:\/\/[^/]+)\/([^/]+)\/([^/]+)\/(\d+)$/i);
+          if (xuiMatch) {
+            activeStreamUrl = `${xuiMatch[1]}/live/${xuiMatch[2]}/${xuiMatch[3]}/${xuiMatch[4]}.m3u8`;
+          }
+        }
+      }
+
       const webosNativeFirst = isWebOSTVRuntime();
       const canPlayNativeHls = Boolean(
         video.canPlayType('application/vnd.apple.mpegurl') ||
@@ -346,8 +363,8 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       );
       const isHlsUrl =
         channel.format === 'hls' ||
-        channel.url.toLowerCase().includes('.m3u8') ||
-        channel.url.toLowerCase().includes('/hls/');
+        activeStreamUrl.toLowerCase().includes('.m3u8') ||
+        activeStreamUrl.toLowerCase().includes('/hls/');
 
       // On LG webOS TV (and Safari), ALWAYS prefer native hardware <video> first
       // to bypass browser XHR CORS restrictions and decode HLS/MPEG-TS/MP4 in hardware.
@@ -403,7 +420,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
           // If hls.js hit a CORS/network failure on a device that can play natively, fall back to native <video>
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR && (webosNativeFirst || canPlayNativeHls)) {
             destroyHls();
-            video.src = channel.url;
+            video.src = activeStreamUrl;
             video.load();
             attemptAutoPlay(video, isMutedLocal);
             return;
@@ -417,11 +434,11 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
           scheduleRecovery(errLabel);
         });
 
-        hls.loadSource(channel.url);
+        hls.loadSource(activeStreamUrl);
         hls.attachMedia(video);
       } else {
         // Native HTML5 <video> hardware pipeline (LG webOS Starfish HLS/MPEG-TS/MP4, zero CORS)
-        video.src = channel.url;
+        video.src = activeStreamUrl;
         video.load();
         attemptAutoPlay(video, isMutedLocal);
       }

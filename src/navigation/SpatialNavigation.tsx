@@ -38,10 +38,16 @@ interface SpatialContextValue {
 
 const SpatialContext = createContext<SpatialContextValue | null>(null);
 
+export interface BackEventContext {
+  focusedId: string | null;
+  focusedGroup?: string;
+  setFocus: (id: string, opts?: { scroll?: boolean; fromPointer?: boolean }) => void;
+}
+
 interface SpatialProviderProps {
   children: React.ReactNode;
   activeScope?: string;
-  onBack?: () => void;
+  onBack?: (ctx: BackEventContext) => void;
   onChannelStep?: (delta: 1 | -1) => void;
   onColorKey?: (color: 'RED' | 'GREEN' | 'YELLOW' | 'BLUE') => void;
   onDigit?: (digit: string) => void;
@@ -324,7 +330,13 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
             return;
           }
           e.preventDefault();
-          callbacksRef.current.onBack?.();
+          const curId = focusedIdRef.current;
+          const curNode = curId ? nodesRef.current.get(curId) : null;
+          callbacksRef.current.onBack?.({
+            focusedId: curId,
+            focusedGroup: curNode?.group,
+            setFocus,
+          });
           break;
         }
         case 'CH_UP': {

@@ -1,19 +1,28 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Channel, EpgProgram } from '../types/iptv';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Channel, EpgProgram, SeriesShow } from '../types/iptv';
 import { getChannelNowNext } from '../data/demoStreams';
+import {
+  runRankedSearch,
+  SearchIndexEntry,
+  SearchResultItem,
+} from '../utils/catalog';
 import { BrutalButton, ChannelLogoBadge } from '../components/BrutalUI';
 import { useSpatialNavigation } from '../navigation/SpatialNavigation';
 
 interface SearchViewProps {
-  channels: Channel[];
+  searchIndex: SearchIndexEntry[];
   epgMap: Record<string, EpgProgram[]>;
   nowMs: number;
   favoritesSet: Set<string>;
+  quickTopics: string[];
   onTuneChannel: (channel: Channel, goFullscreen: boolean) => void;
+  onOpenSeriesShow: (show: SeriesShow) => void;
   scope?: string;
 }
 
 type SearchFilter = 'ALL' | 'LIVE' | 'MOVIES' | 'SERIES';
+
+const RECENT_KEY = 'volt_recent_searches_v1';
 
 const KEYBOARD_ROWS = [
   ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
@@ -22,12 +31,38 @@ const KEYBOARD_ROWS = [
   ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '4K', 'HD', 'TV'],
 ];
 
+function loadRecentSearches(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearch(term: string): string[] {
+  const clean = term.trim();
+  if (clean.length < 2) return loadRecentSearches();
+  const prev = loadRecentSearches().filter((t) => t.toLowerCase() !== clean.toLowerCase());
+  const next = [clean, ...prev].slice(0, 8);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
 export const SearchView: React.FC<SearchViewProps> = ({
-  channels,
+  searchIndex,
   epgMap,
   nowMs,
   favoritesSet,
+  quickTopics,
   onTuneChannel,
+  onOpenSeriesShow,
   scope = 'root',
 }) => {
   const { setFocus } = useSpatialNavigation();
@@ -35,50 +70,33 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [cursorPos, setCursorPos] = useState(0);
   const [isLowercase, setIsLowercase] = useState(false);
   const [filter, setFilter] = useState<SearchFilter>('ALL');
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const t = window.setTimeout(() => setFocus('kb-key-A'), 60);
+    const t = window.setTimeout(() => setFocus('kb-key-A', { scroll: false }), 60);
     return () => window.clearTimeout(t);
   }, [setFocus]);
 
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const matched: Array<{ channel: Channel; showTitle: string }> = [];
+  const { items: results, counts } = useMemo(
+    () => runRankedSearch(searchIndex, query, filter, 60),
+    [searchIndex, query, filter]
+  );
 
-    for (let i = 0; i < channels.length; i++) {
-      const ch = channels[i];
-      if (filter === 'LIVE' && ch.kind !== 'live') continue;
-      if (filter === 'MOVIES' && ch.kind !== 'movie') continue;
-      if (filter === 'SERIES' && ch.kind !== 'series') continue;
+  const insertAtCursor = useCallback(
+    (rawKey: string) => {
+      const ch = isLowercase ? rawKey.toLowerCase() : rawKey.toUpperCase();
+      setQuery((prev) => {
+        const clampedPos = Math.min(cursorPos, prev.length);
+        const next = (prev.slice(0, clampedPos) + ch + prev.slice(clampedPos)).slice(0, 36);
+        setCursorPos(Math.min(next.length, clampedPos + ch.length));
+        return next;
+      });
+    },
+    [cursorPos, isLowercase]
+  );
 
-      const epg = getChannelNowNext(ch, epgMap, nowMs);
-      if (!q) {
-        matched.push({ channel: ch, showTitle: epg.current.title });
-      } else {
-        const hay = `${ch.number} ${ch.name} ${ch.group} ${epg.current.title}`.toLowerCase();
-        if (hay.includes(q)) {
-          matched.push({ channel: ch, showTitle: epg.current.title });
-        }
-      }
-
-      if (matched.length >= 60) break;
-    }
-
-    return matched;
-  }, [channels, epgMap, nowMs, query, filter]);
-
-  const insertAtCursor = (rawKey: string) => {
-    const ch = isLowercase ? rawKey.toLowerCase() : rawKey.toUpperCase();
-    setQuery((prev) => {
-      const clampedPos = Math.min(cursorPos, prev.length);
-      const next = (prev.slice(0, clampedPos) + ch + prev.slice(clampedPos)).slice(0, 32);
-      setCursorPos(Math.min(next.length, clampedPos + ch.length));
-      return next;
-    });
-  };
-
-  const deleteAtCursor = () => {
+  const deleteAtCursor = useCallback(() => {
     setQuery((prev) => {
       const clampedPos = Math.min(cursorPos, prev.length);
       if (clampedPos === 0) return prev;
@@ -86,20 +104,56 @@ export const SearchView: React.FC<SearchViewProps> = ({
       setCursorPos(clampedPos - 1);
       return next;
     });
-  };
+  }, [cursorPos]);
 
-  const moveCursor = (delta: -1 | 1) => {
-    setCursorPos((pos) => Math.max(0, Math.min(query.length, pos + delta)));
-  };
+  const moveCursor = useCallback(
+    (delta: -1 | 1) => {
+      setCursorPos((pos) => Math.max(0, Math.min(query.length, pos + delta)));
+    },
+    [query.length]
+  );
+
+  const applyQuickTerm = useCallback(
+    (term: string) => {
+      setQuery(term);
+      setCursorPos(term.length);
+    },
+    []
+  );
+
+  const handleActivateResult = useCallback(
+    (item: SearchResultItem) => {
+      if (query.trim().length >= 2) {
+        setRecentSearches(saveRecentSearch(query));
+      }
+      if (item.kind === 'series') {
+        onOpenSeriesShow(item.show);
+      } else {
+        onTuneChannel(item.channel, true);
+      }
+    },
+    [query, onOpenSeriesShow, onTuneChannel]
+  );
+
+  const firstResultFocusId = results[0] ? `search-res-${results[0].id}` : null;
+
+  const filterTabs: Array<{ id: SearchFilter; label: string; count: number }> = [
+    { id: 'ALL', label: 'All', count: counts.all },
+    { id: 'LIVE', label: 'Live', count: counts.live },
+    { id: 'MOVIES', label: 'Movies', count: counts.movies },
+    { id: 'SERIES', label: 'Series', count: counts.series },
+  ];
 
   return (
     <div className="w-full h-full flex bg-[#09090B] overflow-hidden">
-      {/* LEFT (42%): Clean Search Input + 10-Foot Keyboard */}
-      <div className="w-[42%] h-full border-r border-[#232329] p-7 flex flex-col justify-between bg-[#0B0B0E] overflow-y-auto">
+      {/* LEFT (42%): Smart Input + Filter Tabs + 10-Foot Keyboard */}
+      <div className="w-[42%] h-full border-r border-[#232329] p-6 flex flex-col justify-between bg-[#0B0B0E] overflow-y-auto">
         <div>
-          <div className="font-tv-mono text-xs text-muted uppercase tracking-widest mb-2">
-            Search Channels, Groups &amp; Guide
+          <div className="flex items-center justify-between font-tv-mono text-[11px] text-muted uppercase tracking-widest mb-2">
+            <span>Search Live · Movies · Series</span>
+            <span>{searchIndex.length.toLocaleString()} indexed</span>
           </div>
+
           <div className="bg-[#09090B] border border-[#2C2C35] px-4 py-3 flex items-center justify-between">
             <input
               ref={inputRef}
@@ -112,46 +166,50 @@ export const SearchView: React.FC<SearchViewProps> = ({
               onSelect={(e) => {
                 setCursorPos((e.target as HTMLInputElement).selectionStart ?? query.length);
               }}
-              placeholder="Search..."
-              className="w-full bg-transparent font-tv-display text-xl text-paper placeholder:text-[#4A4A55] outline-none"
+              placeholder="Title, show, group, or channel #..."
+              className="w-full bg-transparent font-tv-display text-lg md:text-xl text-paper placeholder:text-[#4A4A55] outline-none"
             />
             {query && (
               <span className="font-tv-mono text-xs text-volt ml-3 shrink-0">
-                {results.length}
+                {counts.all.toLocaleString()}
               </span>
             )}
           </div>
 
-          <div className="mt-2 flex items-center justify-between font-tv-mono text-[11px] text-[#666672]">
-            <span>{isLowercase ? 'lowercase' : 'UPPERCASE'}</span>
+          <div className="mt-1.5 flex items-center justify-between font-tv-mono text-[11px] text-[#666672]">
+            <span>Accent-insensitive · Multi-word</span>
             <span>
-              Cursor {Math.min(cursorPos, query.length)}/{query.length}
+              {isLowercase ? 'abc' : 'ABC'} · {Math.min(cursorPos, query.length)}/{query.length}
             </span>
           </div>
 
-          {/* Filter Tabs */}
-          <div className="mt-4 grid grid-cols-4 gap-2">
-            {(['ALL', 'LIVE', 'MOVIES', 'SERIES'] as SearchFilter[]).map((f) => (
+          {/* Filter Tabs with Live Counts */}
+          <div className="mt-3.5 grid grid-cols-4 gap-1.5">
+            {filterTabs.map((f) => (
               <BrutalButton
-                key={f}
-                focusId={`search-filter-${f}`}
+                key={f.id}
+                focusId={`search-filter-${f.id}`}
                 scope={scope}
-                variant={filter === f ? 'volt' : 'dark'}
-                onPress={() => setFilter(f)}
-                className="py-2 text-xs justify-center"
+                variant={filter === f.id ? 'volt' : 'dark'}
+                onPress={() => setFilter(f.id)}
+                className="py-2 px-1.5 text-xs justify-center"
               >
-                {f === 'ALL' ? 'All' : f === 'LIVE' ? 'Live' : f === 'MOVIES' ? 'Movies' : 'Series'}
+                <span>{f.label}</span>
+                <span className="font-tv-mono text-[10px] opacity-70 ml-1">
+                  {f.count >= 1000 ? `${(f.count / 1000).toFixed(1)}k` : f.count}
+                </span>
               </BrutalButton>
             ))}
           </div>
         </div>
 
-        {/* Clean Minimalist QWERTY Keyboard */}
-        <div className="mt-6 space-y-1.5">
+        {/* Clean 10-Foot QWERTY Keyboard */}
+        <div className="mt-5 space-y-1.5">
           {KEYBOARD_ROWS.map((row, rIdx) => (
             <div key={rIdx} className="grid grid-cols-10 gap-1.5">
-              {row.map((keyChar) => {
+              {row.map((keyChar, cIdx) => {
                 const displayChar = isLowercase ? keyChar.toLowerCase() : keyChar;
+                const isRightEdge = cIdx === row.length - 1;
                 return (
                   <BrutalButton
                     key={keyChar}
@@ -160,7 +218,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     group="osk"
                     variant="default"
                     onPress={() => insertAtCursor(keyChar)}
-                    className="px-0 py-3 justify-center font-tv-mono text-sm normal-case"
+                    onArrow={(dir) => {
+                      if (dir === 'RIGHT' && isRightEdge && firstResultFocusId) {
+                        return firstResultFocusId;
+                      }
+                      return false;
+                    }}
+                    className="px-0 py-2.5 justify-center font-tv-mono text-sm normal-case"
                   >
                     {displayChar}
                   </BrutalButton>
@@ -229,6 +293,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 setQuery('');
                 setCursorPos(0);
               }}
+              onArrow={(dir) => {
+                if (dir === 'RIGHT' && firstResultFocusId) return firstResultFocusId;
+                return false;
+              }}
               className="col-span-2 px-1 py-2.5 justify-center font-tv-mono text-xs"
             >
               Clear
@@ -237,59 +305,155 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
       </div>
 
-      {/* RIGHT (58%): Clean Instant Results */}
+      {/* RIGHT (58%): Quick Chips / Recent + Ranked Unified Results */}
       <div className="w-[58%] h-full flex flex-col bg-[#09090B] overflow-hidden">
-        <div className="px-7 py-4 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
-          <span className="font-tv-display text-base text-paper">
-            {query ? `Results for "${query}"` : 'Quick Access'}
+        <div className="px-7 py-3.5 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
+          <span className="font-tv-display text-base text-paper truncate pr-3">
+            {query ? `Matches for "${query}"` : 'Discover & Quick Search'}
           </span>
-          <span className="font-tv-mono text-xs text-muted">
-            {results.length} of {channels.length.toLocaleString()}
+          <span className="font-tv-mono text-xs text-muted shrink-0">
+            Showing {results.length} of{' '}
+            {(filter === 'ALL'
+              ? counts.all
+              : filter === 'LIVE'
+              ? counts.live
+              : filter === 'MOVIES'
+              ? counts.movies
+              : counts.series
+            ).toLocaleString()}
           </span>
         </div>
+
+        {/* Recent Searches & Quick Topic Shortcuts when query is empty */}
+        {!query && (recentSearches.length > 0 || quickTopics.length > 0) && (
+          <div className="px-7 py-3.5 border-b border-[#1A1A20] bg-[#0B0B0E] space-y-2.5 shrink-0">
+            {recentSearches.length > 0 && (
+              <div className="flex items-center flex-wrap gap-1.5">
+                <span className="font-tv-mono text-[11px] text-[#666672] uppercase mr-2">
+                  Recent
+                </span>
+                {recentSearches.map((term, i) => (
+                  <BrutalButton
+                    key={`rec-${term}`}
+                    focusId={`search-recent-${i}`}
+                    scope={scope}
+                    group="search-chips"
+                    variant="dark"
+                    onPress={() => applyQuickTerm(term)}
+                    className="px-3 py-1 text-xs"
+                  >
+                    {term}
+                  </BrutalButton>
+                ))}
+              </div>
+            )}
+
+            {quickTopics.length > 0 && (
+              <div className="flex items-center flex-wrap gap-1.5">
+                <span className="font-tv-mono text-[11px] text-[#666672] uppercase mr-2">
+                  Topics
+                </span>
+                {quickTopics.slice(0, 8).map((topic, i) => (
+                  <BrutalButton
+                    key={`topic-${topic}`}
+                    focusId={`search-topic-${i}`}
+                    scope={scope}
+                    group="search-chips"
+                    variant="default"
+                    onPress={() => applyQuickTerm(topic)}
+                    className="px-3 py-1 text-xs"
+                  >
+                    {topic}
+                  </BrutalButton>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {results.length === 0 ? (
           <div className="flex-1 flex items-center justify-center p-8">
             <div className="text-center max-w-sm">
-              <div className="font-tv-display text-xl text-paper">No matching channels</div>
+              <div className="font-tv-display text-xl text-paper">No matching titles</div>
               <p className="text-sm text-muted mt-2">
-                Try searching by channel name, group, or channel number.
+                Try a different word, remove accents, or switch the filter to All.
               </p>
             </div>
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 xl:grid-cols-2 gap-2.5 content-start">
-            {results.map(({ channel, showTitle }) => (
-              <BrutalButton
-                key={channel.id}
-                focusId={`search-res-${channel.id}`}
-                scope={scope}
-                group="search-results"
-                variant="default"
-                onPress={() => onTuneChannel(channel, true)}
-                className="w-full p-3.5 flex items-center justify-between"
-              >
-                <div className="flex items-center min-w-0 flex-1">
-                  <span className="font-tv-mono text-xs text-[#666672] focus-muted w-9 shrink-0">
-                    {String(channel.number).padStart(3, '0')}
-                  </span>
-                  <div className="mr-3 shrink-0">
-                    <ChannelLogoBadge channel={channel} size="sm" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-tv-display text-sm md:text-base text-paper focus-ink truncate">
-                      {channel.name}
+            {results.map((item) => {
+              if (item.kind === 'series') {
+                const show = item.show;
+                return (
+                  <BrutalButton
+                    key={item.id}
+                    focusId={`search-res-${item.id}`}
+                    scope={scope}
+                    group="search-results"
+                    variant="default"
+                    onPress={() => handleActivateResult(item)}
+                    className="w-full p-3.5 flex items-center justify-between"
+                  >
+                    <div className="flex items-center min-w-0 flex-1 pr-2">
+                      <div className="mr-3 shrink-0">
+                        <ChannelLogoBadge channel={show.firstChannel} size="sm" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-tv-display text-sm md:text-base text-paper focus-ink truncate">
+                          {show.title}
+                        </div>
+                        <div className="font-tv-mono text-xs text-muted focus-muted truncate mt-0.5">
+                          {show.group} · {show.seasons.length}S · {show.totalEpisodes} Ep
+                        </div>
+                      </div>
                     </div>
-                    <div className="font-tv-mono text-xs text-muted focus-muted truncate mt-0.5">
-                      {channel.group} · {showTitle}
+                    <span className="font-tv-mono text-[10px] uppercase tracking-wider border border-[#2C2C35] text-volt focus-badge-invert px-2 py-0.5 shrink-0">
+                      Series
+                    </span>
+                  </BrutalButton>
+                );
+              }
+
+              const ch = item.channel;
+              const isLive = item.kind === 'live';
+              const epg = isLive ? getChannelNowNext(ch, epgMap, nowMs) : null;
+
+              return (
+                <BrutalButton
+                  key={item.id}
+                  focusId={`search-res-${item.id}`}
+                  scope={scope}
+                  group="search-results"
+                  variant="default"
+                  onPress={() => handleActivateResult(item)}
+                  className="w-full p-3.5 flex items-center justify-between"
+                >
+                  <div className="flex items-center min-w-0 flex-1 pr-2">
+                    <div className="mr-3 shrink-0">
+                      <ChannelLogoBadge channel={ch} size="sm" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-tv-display text-sm md:text-base text-paper focus-ink truncate">
+                        {ch.name}
+                      </div>
+                      <div className="font-tv-mono text-xs text-muted focus-muted truncate mt-0.5">
+                        {item.group}
+                        {isLive && epg ? ` · ${epg.current.title}` : ch.year ? ` · ${ch.year}` : ''}
+                      </div>
                     </div>
                   </div>
-                </div>
-                {favoritesSet.has(channel.id) && (
-                  <span className="ml-2 font-tv-mono text-xs text-volt focus-ink shrink-0">★</span>
-                )}
-              </BrutalButton>
-            ))}
+                  <div className="flex items-center space-x-2 shrink-0">
+                    {favoritesSet.has(ch.id) && (
+                      <span className="font-tv-mono text-xs text-volt focus-ink">★</span>
+                    )}
+                    <span className="font-tv-mono text-[10px] uppercase tracking-wider border border-[#2C2C35] text-muted focus-badge-invert px-2 py-0.5">
+                      {isLive ? 'Live' : 'Movie'}
+                    </span>
+                  </div>
+                </BrutalButton>
+              );
+            })}
           </div>
         )}
       </div>

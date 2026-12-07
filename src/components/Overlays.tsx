@@ -8,6 +8,9 @@ interface TopNavBarProps {
   nowMs: number;
   activePlaylist: PlaylistMeta | null;
   channelCount: number;
+  liveCount?: number;
+  movieCount?: number;
+  seriesShowCount?: number;
 }
 
 export const TopNavBar: React.FC<TopNavBarProps> = ({
@@ -16,9 +19,14 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   nowMs,
   activePlaylist,
   channelCount,
+  liveCount = 0,
+  movieCount = 0,
+  seriesShowCount = 0,
 }) => {
-  const navItems: Array<{ view: AppView; label: string }> = [
-    { view: 'live', label: 'Live TV' },
+  const navItems: Array<{ view: AppView; label: string; count?: number }> = [
+    { view: 'live', label: 'Live TV', count: liveCount > 0 ? liveCount : undefined },
+    { view: 'movies', label: 'Movies', count: movieCount > 0 ? movieCount : undefined },
+    { view: 'series', label: 'Series', count: seriesShowCount > 0 ? seriesShowCount : undefined },
     { view: 'epg', label: 'Guide' },
     { view: 'search', label: 'Search' },
     { view: 'onboarding', label: 'Playlists' },
@@ -27,7 +35,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   return (
     <header className="w-full h-14 shrink-0 bg-[#09090B] border-b border-[#232329] px-7 flex items-center justify-between">
       {/* Minimalist Architectural Wordmark + Quiet Playlist Context */}
-      <div className="flex items-center space-x-5 min-w-0">
+      <div className="flex items-center space-x-4 min-w-0">
         <div className="flex items-center space-x-2 shrink-0">
           <span className="w-2.5 h-2.5 bg-volt inline-block" />
           <span className="font-tv-display text-lg font-bold tracking-tight text-paper">
@@ -35,12 +43,12 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
           </span>
         </div>
 
-        <span className="h-4 w-px bg-[#232329] hidden lg:inline-block shrink-0" />
+        <span className="h-4 w-px bg-[#232329] hidden xl:inline-block shrink-0" />
 
-        <span className="hidden lg:inline-block font-tv-mono text-xs text-muted truncate max-w-[300px]">
+        <span className="hidden xl:inline-block font-tv-mono text-xs text-muted truncate max-w-[240px]">
           {activePlaylist
-            ? `${activePlaylist.name} · ${channelCount.toLocaleString()} ch`
-            : 'No playlist loaded'}
+            ? `${activePlaylist.name} · ${channelCount.toLocaleString()}`
+            : 'No playlist'}
         </span>
       </div>
 
@@ -56,11 +64,16 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               variant="ghost"
               active={isCurrent}
               onPress={() => onSelectView(item.view)}
-              className={`px-5 py-2 text-sm md:text-base relative ${
+              className={`px-4 py-2 text-sm md:text-base relative ${
                 isCurrent ? 'text-paper font-semibold' : 'text-muted'
               }`}
             >
               <span>{item.label}</span>
+              {item.count !== undefined && (
+                <span className="font-tv-mono text-[11px] text-[#666672] focus-muted ml-2">
+                  {item.count >= 1000 ? `${(item.count / 1000).toFixed(1)}k` : item.count}
+                </span>
+              )}
               {isCurrent && (
                 <span className="absolute bottom-0 left-3 right-3 h-[2px] bg-volt pointer-events-none" />
               )}

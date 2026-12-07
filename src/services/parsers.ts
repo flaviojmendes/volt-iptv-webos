@@ -1,4 +1,5 @@
 import { Channel, ContentKind, StreamFormat, XtreamCredentials } from '../types/iptv';
+import { classifyBareLiveChannel, extractYearFromTitle, parseEpisodeMetadata } from '../utils/catalog';
 
 export function detectStreamFormat(url: string): StreamFormat {
   const lower = url.split('?')[0].toLowerCase();
@@ -13,29 +14,41 @@ export function detectStreamFormat(url: string): StreamFormat {
 
 function detectContentKind(group: string, url: string, name: string): ContentKind {
   const g = group.toLowerCase();
-  const u = url.toLowerCase();
-  const n = name.toLowerCase();
-  if (
-    g.includes('series') ||
-    g.includes('séries') ||
-    g.includes('serie') ||
-    g.includes('novela') ||
-    g.includes('episode') ||
-    u.includes('/series/') ||
-    /s\d{1,2}\s*e\d{1,2}/i.test(n)
-  ) {
-    return 'series';
+  const u = url.split('?')[0].toLowerCase();
+  const hasEpisodeTag = Boolean(parseEpisodeMetadata(name));
+
+  // 1. Authoritative Xtream / IPTV URL paths
+  if (u.includes('/series/')) return 'series';
+  if (u.includes('/movie/')) return 'movie';
+
+  // 2. Explicit Live TV channel groups (e.g. "CANAIS | FILMES E SÉRIES", "TV | HBO") MUST stay Live TV!
+  const isExplicitLiveGroup =
+    /^(?:[►▶★•\s]*)(?:canais?|tv(?:\s+ao\s+vivo)?|live(?:\s+tv)?|ao\s+vivo)\b/i.test(group) ||
+    u.includes('/live/');
+  if (isExplicitLiveGroup && !hasEpisodeTag) {
+    return 'live';
   }
-  if (
-    g.includes('movie') ||
-    g.includes('filme') ||
-    g.includes('vod') ||
-    g.includes('film') ||
-    g.includes('cinema') ||
-    u.includes('/movie/')
-  ) {
+
+  // 3. Episode naming in title (e.g. "Breaking Bad S01 E02", "Round 6 T01E01")
+  if (hasEpisodeTag) return 'series';
+
+  // 4. Direct VOD file extensions (.mp4, .mkv, .avi, .m4v)
+  const isVodFile = /\.(?:mp4|mkv|m4v|avi|webm)$/.test(u);
+  if (isVodFile) {
+    if (/(?:s[eé]ries?|novela|dorama|anime|temporada|episode)/i.test(g)) {
+      return 'series';
+    }
     return 'movie';
   }
+
+  // 5. Fallback group heuristics for playlists without /live/, /movie/, /series/ paths
+  if (/(?:^|[\s|:\-/])(?:s[eé]ries?|novelas?|doramas?|animes?|shows?)(?:$|[\s|:\-/])/i.test(g)) {
+    return 'series';
+  }
+  if (/(?:^|[\s|:\-/])(?:filmes?|movies?|vod|lan[cç]amentos?)(?:$|[\s|:\-/])/i.test(g)) {
+    return 'movie';
+  }
+
   return 'live';
 }
 
@@ -127,6 +140,14 @@ export function upgradeToM3uPlusIfApplicable(url: string): string {
   return url.replace(/([?&]type=)m3u(?=(&|$))/i, '$1m3u_plus');
 }
 
+/**
+ * On LG webOS Smart TVs, HLS (`output=m3u8`) streams play natively via Starfish
+ * far more reliably than raw MPEG-TS (`output=ts`) while keeping VOD `.mp4`/`.mkv` intact.
+ */
+export function upgradeToHlsOutputIfApplicable(url: string): string {
+  return upgradeToM3uPlusIfApplicable(url).replace(/([?&]output=)ts(?=(&|$))/i, '$1m3u8');
+}
+
 function inferFallbackGroupFromUrl(url: string): string | undefined {
   const lower = url.toLowerCase();
   if (lower.includes('/movie/')) return 'Movies';
@@ -183,6 +204,13 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
 
   let pendingExtGrp: string | undefined;
   let seq = 1;
+  const groupPool = new Map<string, string>();
+  const internGroup = (g: string): string => {
+    const existing = groupPool.get(g);
+    if (existing !== undefined) return existing;
+    groupPool.set(g, g);
+    return g;
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
@@ -234,28 +262,52 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
       const meta = pendingMeta || {
         name: `Stream ${seq}`,
       };
-      const resolvedGroup = normalizeGroupName(
-        meta.group ||
-          pendingExtGrp ||
-          inferGroupFromName(meta.name) ||
-          inferFallbackGroupFromUrl(cleanStreamUrl)
-      );
+      const rawGroupHint = meta.group || pendingExtGrp;
+      const prelimGroup = rawGroupHint || inferFallbackGroupFromUrl(cleanStreamUrl) || '';
       const format = detectStreamFormat(cleanStreamUrl);
-      const kind = detectContentKind(resolvedGroup, cleanStreamUrl, meta.name);
-      const id = `${playlistPrefix}-${seq}-${(meta.tvgId || meta.name).replace(/[^a-z0-9]/gi, '').slice(0, 16)}`;
+      const kind = detectContentKind(prelimGroup, cleanStreamUrl, meta.name);
 
-      channels.push({
+      let resolvedGroup: string;
+      if (rawGroupHint) {
+        resolvedGroup = internGroup(normalizeGroupName(rawGroupHint));
+      } else if (kind === 'live') {
+        resolvedGroup = internGroup(classifyBareLiveChannel(meta.name));
+      } else if (kind === 'movie') {
+        const isSub = /\[L\]|\bLEG\b/i.test(meta.name);
+        const yr = extractYearFromTitle(meta.name);
+        if (yr && parseInt(yr, 10) >= 2025) {
+          resolvedGroup = internGroup('Lançamentos');
+        } else {
+          resolvedGroup = internGroup(isSub ? 'Legendados' : 'Dublados');
+        }
+      } else {
+        const isSub = /\[L\]|\bLEG\b/i.test(meta.name);
+        resolvedGroup = internGroup(isSub ? 'Legendadas' : 'Dubladas');
+      }
+
+      const epMeta = kind === 'series' ? parseEpisodeMetadata(meta.name) : null;
+      const year = epMeta?.year || extractYearFromTitle(meta.name);
+      const id = `${playlistPrefix}-${seq}`;
+
+      const ch: Channel = {
         id,
         number: seq,
         name: meta.name,
         url: cleanStreamUrl,
-        logo: meta.logo,
         group: resolvedGroup,
-        tvgId: meta.tvgId,
-        tvgName: meta.tvgName,
         kind,
         format,
-      });
+      };
+      if (meta.logo) ch.logo = meta.logo;
+      if (meta.tvgId) ch.tvgId = meta.tvgId;
+      if (year) ch.year = year;
+      if (epMeta) {
+        ch.seriesName = epMeta.showTitle;
+        ch.season = epMeta.season;
+        ch.episode = epMeta.episode;
+      }
+
+      channels.push(ch);
 
       seq++;
       pendingMeta = null;
@@ -290,24 +342,28 @@ export async function fetchM3UPlaylist(url: string): Promise<Channel[]> {
     throw new Error('Playlist URL must start with http:// or https://');
   }
 
-  // Auto-upgrade bare `type=m3u` URLs to `type=m3u_plus` so Xtream/IPTV servers include group-title categories
-  const upgradedUrl = upgradeToM3uPlusIfApplicable(cleanUrl);
-  if (upgradedUrl !== cleanUrl) {
+  // Try m3u_plus + m3u8 first (full categories + webOS native HLS live streams),
+  // then m3u_plus with original output, then original URL.
+  const candidates: string[] = [];
+  const hlsPlusUrl = upgradeToHlsOutputIfApplicable(cleanUrl);
+  const plusUrl = upgradeToM3uPlusIfApplicable(cleanUrl);
+
+  if (hlsPlusUrl !== cleanUrl) candidates.push(hlsPlusUrl);
+  if (plusUrl !== cleanUrl && plusUrl !== hlsPlusUrl) candidates.push(plusUrl);
+  candidates.push(cleanUrl);
+
+  let lastError: unknown = null;
+  for (let i = 0; i < candidates.length; i++) {
     try {
-      const upgradedChannels = await fetchSingleM3UUrl(upgradedUrl);
-      if (upgradedChannels.length > 0) {
-        return upgradedChannels;
-      }
-    } catch {
-      // Fall back to original URL below
+      const list = await fetchSingleM3UUrl(candidates[i]);
+      if (list.length > 0) return list;
+    } catch (err) {
+      lastError = err;
     }
   }
 
-  const channels = await fetchSingleM3UUrl(cleanUrl);
-  if (channels.length === 0) {
-    throw new Error('No valid #EXTINF stream URLs found in the M3U playlist.');
-  }
-  return channels;
+  if (lastError instanceof Error) throw lastError;
+  throw new Error('No valid #EXTINF stream URLs found in the M3U playlist.');
 }
 
 function resolveCategoryId(item: { category_id?: string | number | null; category_ids?: Array<string | number> }): string {

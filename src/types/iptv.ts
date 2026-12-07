@@ -1,7 +1,7 @@
 export type StreamFormat = 'hls' | 'ts' | 'mp4' | 'unknown';
 export type ContentKind = 'live' | 'movie' | 'series';
 export type AspectRatioMode = '16:9' | 'fill' | '4:3' | 'original';
-export type AppView = 'onboarding' | 'live' | 'epg' | 'search';
+export type AppView = 'onboarding' | 'live' | 'movies' | 'series' | 'epg' | 'search';
 
 export interface Channel {
   id: string;
@@ -10,6 +10,7 @@ export interface Channel {
   url: string;
   logo?: string;
   group: string;
+  rawGroup?: string;
   tvgId?: string;
   tvgName?: string;
   kind: ContentKind;
@@ -19,6 +20,32 @@ export interface Channel {
   language?: string;
   year?: string;
   description?: string;
+  seriesName?: string;
+  season?: number;
+  episode?: number;
+}
+
+export interface SeriesEpisode {
+  channel: Channel;
+  season: number;
+  episode: number;
+  episodeLabel: string;
+}
+
+export interface SeriesSeason {
+  seasonNumber: number;
+  episodes: SeriesEpisode[];
+}
+
+export interface SeriesShow {
+  id: string;
+  title: string;
+  group: string;
+  logo?: string;
+  year?: string;
+  seasons: SeriesSeason[];
+  totalEpisodes: number;
+  firstChannel: Channel;
 }
 
 export interface EpgProgram {

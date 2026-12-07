@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AspectRatioMode, Channel, EpgProgram, PlayerTrack, StreamTelemetry } from '../types/iptv';
 import { getChannelNowNext } from '../data/demoStreams';
+import { buildCleanGroups, cleanGroupLabel } from '../utils/catalog';
 import { BrutalButton, formatClockTime } from '../components/BrutalUI';
 import { VirtualizedChannelList } from '../components/VirtualizedChannelList';
 import { PlaybackStatus, VideoPlayer, VideoPlayerHandle } from '../components/VideoPlayer';
@@ -26,7 +27,6 @@ interface CategoryItem {
   id: string;
   label: string;
   count: number;
-  isSystem?: boolean;
 }
 
 interface GroupRowProps {
@@ -91,10 +91,12 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   const { setFocus } = useSpatialNavigation();
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [highlightedChannel, setHighlightedChannel] = useState<Channel | null>(
-    activeChannel || channels[0] || null
+    (activeChannel && channels.some((c) => c.id === activeChannel.id) ? activeChannel : channels[0]) ||
+      null
   );
   const [previewChannel, setPreviewChannel] = useState<Channel | null>(
-    activeChannel || channels[0] || null
+    (activeChannel && channels.some((c) => c.id === activeChannel.id) ? activeChannel : channels[0]) ||
+      null
   );
   const [previewStatus, setPreviewStatus] = useState<PlaybackStatus>('idle');
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null);
@@ -103,43 +105,32 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   const debounceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (activeChannel) {
+    if (activeChannel && channels.some((c) => c.id === activeChannel.id)) {
       setHighlightedChannel(activeChannel);
       setPreviewChannel(activeChannel);
+    } else if (channels.length > 0 && (!previewChannel || !channels.some((c) => c.id === previewChannel.id))) {
+      setHighlightedChannel(channels[0]);
+      setPreviewChannel(channels[0]);
     }
-  }, [activeChannel?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChannel?.id, channels]);
 
-  // Preserve natural playlist group order so IPTV provider sections stay organized
-  const { systemCategories, groupCategories } = useMemo(() => {
-    const groupCounts = new Map<string, number>();
-    const groupOrder: string[] = [];
-
-    for (let i = 0; i < channels.length; i++) {
-      const g = (channels[i].group || 'General').trim() || 'General';
-      if (!groupCounts.has(g)) {
-        groupOrder.push(g);
-        groupCounts.set(g, 1);
-      } else {
-        groupCounts.set(g, (groupCounts.get(g) || 0) + 1);
-      }
-    }
+  // Clean, deduplicated Live TV groups (strips redundant CANAIS / BR prefixes, preserves natural order)
+  const { systemCategories, groupCategories, groupByChannelId } = useMemo(() => {
+    const { groups, groupByChannelId: map } = buildCleanGroups(channels, 'live');
+    const liveIds = new Set(channels.map((c) => c.id));
+    const favCount = channels.reduce((acc, c) => acc + (favoritesSet.has(c.id) ? 1 : 0), 0);
+    const recentCount = recentChannelIds.filter((id) => liveIds.has(id)).length;
 
     const sys: CategoryItem[] = [
-      { id: 'ALL', label: 'All Channels', count: channels.length, isSystem: true },
-      { id: 'FAVORITES', label: 'Favorites', count: favoritesSet.size, isSystem: true },
-      { id: 'RECENT', label: 'Recent', count: recentChannelIds.length, isSystem: true },
+      { id: 'ALL', label: 'All Live', count: channels.length },
+      { id: 'FAVORITES', label: 'Favorites', count: favCount },
+      { id: 'RECENT', label: 'Recent', count: recentCount },
     ];
 
-    const groups: CategoryItem[] = groupOrder.map((g) => ({
-      id: g,
-      label: g,
-      count: groupCounts.get(g) || 0,
-    }));
+    return { systemCategories: sys, groupCategories: groups, groupByChannelId: map };
+  }, [channels, favoritesSet, recentChannelIds]);
 
-    return { systemCategories: sys, groupCategories: groups };
-  }, [channels, favoritesSet.size, recentChannelIds.length]);
-
-  // Reset selectedCategory to ALL when switching playlists if old group doesn't exist
   useEffect(() => {
     if (
       selectedCategory !== 'ALL' &&
@@ -161,8 +152,8 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
       for (const c of channels) byId.set(c.id, c);
       return recentChannelIds.map((id) => byId.get(id)).filter((c): c is Channel => Boolean(c));
     }
-    return channels.filter((c) => (c.group || 'General').trim() === selectedCategory);
-  }, [channels, selectedCategory, favoritesSet, recentChannelIds]);
+    return channels.filter((c) => groupByChannelId.get(c.id) === selectedCategory);
+  }, [channels, selectedCategory, favoritesSet, recentChannelIds, groupByChannelId]);
 
   const handleHighlightChannel = useCallback((ch: Channel) => {
     setHighlightedChannel(ch);
@@ -171,7 +162,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
     }
     debounceTimerRef.current = window.setTimeout(() => {
       setPreviewChannel(ch);
-    }, 400);
+    }, 450);
   }, []);
 
   useEffect(() => {
@@ -194,7 +185,6 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Selecting a group filters the list and moves focus smoothly to the first channel in that group
   const handleSelectGroup = useCallback(
     (catId: string) => {
       setSelectedCategory(catId);
@@ -209,7 +199,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
               for (const c of channels) byId.set(c.id, c);
               return recentChannelIds.map((id) => byId.get(id)).filter((c): c is Channel => Boolean(c));
             })()
-          : channels.filter((c) => (c.group || 'General').trim() === catId);
+          : channels.filter((c) => groupByChannelId.get(c.id) === catId);
 
       const first = nextList[0];
       if (first) {
@@ -219,17 +209,15 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
         }, 40);
       }
     },
-    [channels, favoritesSet, recentChannelIds, handleHighlightChannel, setFocus]
+    [channels, favoritesSet, recentChannelIds, groupByChannelId, handleHighlightChannel, setFocus]
   );
 
-  const selectedCategoryLabel =
-    selectedCategory === 'ALL'
-      ? 'All Channels'
-      : selectedCategory === 'FAVORITES'
-      ? 'Favorites'
-      : selectedCategory === 'RECENT'
-      ? 'Recent'
-      : selectedCategory;
+  const selectedCategoryLabel = useMemo(() => {
+    if (selectedCategory === 'ALL') return 'All Live';
+    if (selectedCategory === 'FAVORITES') return 'Favorites';
+    if (selectedCategory === 'RECENT') return 'Recent';
+    return groupCategories.find((g) => g.id === selectedCategory)?.label || selectedCategory;
+  }, [selectedCategory, groupCategories]);
 
   const currentInfoChannel = highlightedChannel || previewChannel || filteredChannels[0] || null;
   const epg = useMemo(
@@ -275,10 +263,9 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
 
   return (
     <div className="w-full h-full flex overflow-hidden bg-[#09090B]">
-      {/* ZONE 1 (23%): CLEAN ARCHITECTURAL GROUPS RAIL */}
+      {/* ZONE 1 (23%): CLEAN LIVE GROUPS RAIL */}
       <aside className="w-[23%] min-w-[230px] h-full flex flex-col border-r border-[#232329] bg-[#0B0B0E] overflow-hidden">
         <div className="flex-1 overflow-y-auto py-3">
-          {/* Pinned Views */}
           <div className="mb-2">
             {systemCategories.map((cat) => (
               <GroupRow
@@ -292,10 +279,9 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
             ))}
           </div>
 
-          {/* Hairline Divider + Dynamic Playlist Groups */}
           <div className="px-5 pt-3 pb-2 border-t border-[#1D1D23] flex items-center justify-between">
             <span className="font-tv-mono text-[11px] uppercase tracking-widest text-[#666672]">
-              Groups
+              Live Groups
             </span>
             <span className="font-tv-mono text-[11px] text-[#666672]">
               {groupCategories.length}
@@ -317,7 +303,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
         </div>
       </aside>
 
-      {/* ZONE 2 (37%): VIRTUALIZED CHANNEL LIST */}
+      {/* ZONE 2 (37%): VIRTUALIZED LIVE CHANNEL LIST */}
       <section className="w-[37%] h-full flex flex-col border-r border-[#232329] bg-[#09090B] overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
           <span className="font-tv-display text-sm md:text-base text-paper truncate pr-3">
@@ -347,7 +333,6 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
 
       {/* ZONE 3 (40%): CINEMATIC LIVE PREVIEW + EDITORIAL EPG PANEL */}
       <section className="w-[40%] h-full flex flex-col bg-[#09090B] p-6 overflow-hidden">
-        {/* Clean Unobstructed 16:9 Live Preview */}
         <div
           {...previewFocusProps}
           className="tv-focusable-frame relative w-full bg-black border border-[#232329] shrink-0"
@@ -364,7 +349,6 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
             onTracksChange={onTracksChange}
           />
 
-          {/* Quiet Top-Left Live Indicator */}
           <div className="absolute top-3 left-3 z-20 flex items-center space-x-2 pointer-events-none">
             <span className="bg-black/75 border border-white/10 text-paper font-tv-mono text-[11px] px-2 py-0.5 flex items-center">
               <span className="w-1.5 h-1.5 bg-[#E11D48] inline-block mr-1.5 animate-hard-blink" />
@@ -377,13 +361,11 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
             )}
           </div>
 
-          {/* Quiet Bottom-Right OK Hint */}
           <div className="absolute bottom-3 right-3 z-20 bg-black/75 border border-white/10 text-muted font-tv-mono text-[11px] px-2.5 py-0.5 pointer-events-none">
             OK · Fullscreen
           </div>
         </div>
 
-        {/* Clean Editorial Program Info */}
         <div className="flex-1 pt-5 flex flex-col justify-between min-h-0 overflow-hidden">
           {currentInfoChannel && epg ? (
             <>
@@ -393,7 +375,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                     {String(currentInfoChannel.number).padStart(3, '0')}
                   </span>
                   <span>·</span>
-                  <span className="truncate">{currentInfoChannel.group}</span>
+                  <span className="truncate">{cleanGroupLabel(currentInfoChannel.group, 'live')}</span>
                   <span>·</span>
                   <span>{currentInfoChannel.resolution || currentInfoChannel.format.toUpperCase()}</span>
                 </div>
@@ -405,7 +387,6 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                   {currentInfoChannel.name}
                 </h2>
 
-                {/* Current Program */}
                 <div className="mt-4 pt-4 border-t border-[#1D1D23]">
                   <div className="flex items-center justify-between font-tv-mono text-xs text-muted">
                     <span className="text-paper font-medium">On now</span>
@@ -427,7 +408,6 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                   </div>
                 </div>
 
-                {/* Up Next */}
                 <div className="mt-3.5 flex items-center justify-between text-xs text-muted">
                   <div className="min-w-0 mr-3 flex items-center">
                     <span className="font-tv-mono uppercase tracking-wider text-[#666672] mr-2 shrink-0">
@@ -439,7 +419,6 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                 </div>
               </div>
 
-              {/* Clean Minimal Action Strip */}
               <div className="mt-4 pt-4 border-t border-[#1D1D23] grid grid-cols-3 gap-2.5 shrink-0">
                 <BrutalButton
                   focusId="preview-watch-btn"

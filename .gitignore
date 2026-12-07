@@ -15,3 +15,7 @@ release/*.ipk
 # OS & editor artifacts
 .DS_Store
 *.log
+
+# Private user playlists (never commit credentials)
+*.m3u
+*.m3u8
