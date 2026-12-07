@@ -80,9 +80,12 @@ export async function GET(request: Request): Promise<Response> {
 
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 25_000);
+    const timeoutId = setTimeout(() => controller.abort(), 60_000);
     const upstream = await fetch(parsed.toString(), {
-      headers: { 'User-Agent': 'VOLT-IPTV-Web/1.0' },
+      headers: {
+        'User-Agent': 'VLC/3.0.18 LibVLC/3.0.18',
+        Accept: '*/*',
+      },
       redirect: 'follow',
       signal: controller.signal,
     });

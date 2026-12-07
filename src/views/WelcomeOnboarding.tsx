@@ -26,7 +26,7 @@ interface WelcomeOnboardingProps {
 }
 
 type Step = 1 | 2 | 3;
-type ConnectMode = 'qr' | 'm3u' | 'xtream';
+type ConnectMode = 'qr' | 'm3u' | 'file' | 'xtream';
 
 interface MinimalInputProps {
   focusId: string;
@@ -86,13 +86,17 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
 }) => {
   const { setFocus } = useSpatialNavigation();
   const [step, setStep] = useState<Step>(1);
-  const [connectMode, setConnectMode] = useState<ConnectMode>('qr');
+  const [connectMode, setConnectMode] = useState<ConnectMode>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 1024 ? 'm3u' : 'qr'
+  );
 
   const [m3uUrl, setM3uUrl] = useState('');
   const [m3uName, setM3uName] = useState('');
   const [xtServer, setXtServer] = useState('');
   const [xtUser, setXtUser] = useState('');
   const [xtPass, setXtPass] = useState('');
+  const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [pairCode] = useState<string>(() => getOrCreateTvDeviceCode());
   const companionBaseUrl = useMemo(() => getCompanionBaseUrl(), []);
@@ -196,6 +200,21 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
   const handleM3uSubmit = async () => {
     const ok = await onImportM3UUrl(m3uUrl, m3uName);
     if (ok) setStep(3);
+  };
+
+  const handleLocalFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingFileName(file.name);
+    try {
+      const text = await file.text();
+      const label = file.name.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Uploaded M3U';
+      const ok = await onImportM3UText(text, label);
+      if (ok) setStep(3);
+    } finally {
+      setUploadingFileName(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   const handleXtreamSubmit = async () => {
@@ -341,22 +360,24 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                 <div className="font-tv-mono text-xs text-volt uppercase tracking-[0.2em]">
                   Step 02 · Connect Source
                 </div>
-                <h2 className="font-tv-display text-3xl md:text-4xl text-paper mt-1">
+                <h2 className="font-tv-display text-2xl sm:text-3xl md:text-4xl text-paper mt-1">
                   {connectMode === 'qr'
                     ? 'Scan with your phone'
                     : connectMode === 'm3u'
                     ? 'Enter your M3U playlist URL'
+                    : connectMode === 'file'
+                    ? 'Upload an .M3U file'
                     : 'Connect Xtream Codes'}
                 </h2>
               </div>
 
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <BrutalButton
                   focusId="wiz-mode-qr"
                   scope="onboarding-wizard"
                   variant={connectMode === 'qr' ? 'volt' : 'dark'}
                   onPress={() => setConnectMode('qr')}
-                  className="px-4 py-2 text-xs md:text-sm"
+                  className="px-3.5 py-2 text-xs md:text-sm"
                 >
                   Phone QR
                 </BrutalButton>
@@ -365,16 +386,25 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                   scope="onboarding-wizard"
                   variant={connectMode === 'm3u' ? 'volt' : 'dark'}
                   onPress={() => setConnectMode('m3u')}
-                  className="px-4 py-2 text-xs md:text-sm"
+                  className="px-3.5 py-2 text-xs md:text-sm"
                 >
                   M3U URL
+                </BrutalButton>
+                <BrutalButton
+                  focusId="wiz-mode-file"
+                  scope="onboarding-wizard"
+                  variant={connectMode === 'file' ? 'volt' : 'dark'}
+                  onPress={() => setConnectMode('file')}
+                  className="px-3.5 py-2 text-xs md:text-sm"
+                >
+                  Upload .M3U
                 </BrutalButton>
                 <BrutalButton
                   focusId="wiz-mode-xtream"
                   scope="onboarding-wizard"
                   variant={connectMode === 'xtream' ? 'volt' : 'dark'}
                   onPress={() => setConnectMode('xtream')}
-                  className="px-4 py-2 text-xs md:text-sm"
+                  className="px-3.5 py-2 text-xs md:text-sm"
                 >
                   Xtream API
                 </BrutalButton>
@@ -526,6 +556,47 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
               </div>
             )}
 
+            {connectMode === 'file' && (
+              <div className="mt-8 max-w-2xl space-y-4">
+                <div className="border border-dashed border-[#3F3F4A] bg-[#111114] p-7 text-center">
+                  <div className="font-tv-display text-lg text-paper">
+                    {uploadingFileName
+                      ? `Parsing ${uploadingFileName}...`
+                      : 'Select an .m3u or .m3u8 file from your phone or computer'}
+                  </div>
+                  <p className="font-tv-mono text-xs text-muted mt-2">
+                    Parsed locally in your browser — works with massive playlists (50 MB+ / 300,000+ channels) with zero upload limit.
+                  </p>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".m3u,.m3u8,.txt,text/plain,*/*"
+                    onChange={handleLocalFileUpload}
+                    className="hidden"
+                  />
+                  <div className="mt-5 flex flex-wrap justify-center gap-3">
+                    <button
+                      type="button"
+                      disabled={loading || Boolean(uploadingFileName)}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="bg-volt text-ink px-7 py-3 font-tv-display text-sm font-semibold cursor-pointer hover:bg-paper disabled:opacity-40"
+                    >
+                      {loading || uploadingFileName ? 'Importing & Organizing...' : 'Choose .M3U File'}
+                    </button>
+                    <BrutalButton
+                      focusId="wiz-file-back"
+                      scope="onboarding-wizard"
+                      variant="dark"
+                      onPress={() => setConnectMode('qr')}
+                      className="px-5 py-3 text-sm"
+                    >
+                      ← Back
+                    </BrutalButton>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {connectMode === 'xtream' && (
               <div className="mt-8 max-w-2xl space-y-4">
                 <OnboardingInput
@@ -642,7 +713,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
               </div>
             </div>
 
-            <div className="mt-9">
+            <div className="mt-9 flex flex-wrap items-center gap-3">
               <BrutalButton
                 focusId="wiz-start-watching"
                 scope="onboarding-wizard"
@@ -651,6 +722,15 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                 className="px-10 py-4 text-base"
               >
                 Start Watching →
+              </BrutalButton>
+              <BrutalButton
+                focusId="wiz-add-own-list"
+                scope="onboarding-wizard"
+                variant="default"
+                onPress={() => setStep(2)}
+                className="px-6 py-4 text-base"
+              >
+                Add My Own Playlist
               </BrutalButton>
             </div>
           </div>

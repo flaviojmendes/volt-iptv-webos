@@ -28,7 +28,7 @@ interface OnboardingViewProps {
   onOpenSetupGuide?: () => void;
 }
 
-type InputTab = 'm3u' | 'xtream' | 'paste';
+type InputTab = 'm3u' | 'file' | 'xtream' | 'paste';
 
 interface FocusInputProps {
   focusId: string;
@@ -92,6 +92,8 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [m3uName, setM3uName] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
   const [m3uRaw, setM3uRaw] = useState(SAMPLE_M3U_TEXT);
+  const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [xtServer, setXtServer] = useState('');
   const [xtUser, setXtUser] = useState('');
@@ -181,6 +183,20 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
     const timer = window.setInterval(() => syncWithCloud(false), 3000);
     return () => window.clearInterval(timer);
   }, [syncWithCloud]);
+
+  const handleLocalFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingFileName(file.name);
+    try {
+      const text = await file.text();
+      const label = file.name.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Uploaded M3U';
+      await onImportM3UText(text, label);
+    } finally {
+      setUploadingFileName(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   const handleRefreshPlaylist = (pl: PlaylistMeta) => {
     if (pl.sourceType === 'm3u_url' && pl.url) {
@@ -332,20 +348,28 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
         {/* Manual Input Form */}
         <div className="pt-2">
-          <div className="flex items-center space-x-2 mb-4">
+          <div className="flex flex-wrap items-center gap-2 mb-4">
             <BrutalButton
               focusId="tab-m3u"
               variant={tab === 'm3u' ? 'volt' : 'dark'}
               onPress={() => setTab('m3u')}
-              className="text-xs md:text-sm py-2 px-4"
+              className="text-xs md:text-sm py-2 px-3.5"
             >
               M3U URL
+            </BrutalButton>
+            <BrutalButton
+              focusId="tab-file"
+              variant={tab === 'file' ? 'volt' : 'dark'}
+              onPress={() => setTab('file')}
+              className="text-xs md:text-sm py-2 px-3.5"
+            >
+              Upload .M3U File
             </BrutalButton>
             <BrutalButton
               focusId="tab-xtream"
               variant={tab === 'xtream' ? 'volt' : 'dark'}
               onPress={() => setTab('xtream')}
-              className="text-xs md:text-sm py-2 px-4"
+              className="text-xs md:text-sm py-2 px-3.5"
             >
               Xtream Codes
             </BrutalButton>
@@ -353,7 +377,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               focusId="tab-paste"
               variant={tab === 'paste' ? 'volt' : 'dark'}
               onPress={() => setTab('paste')}
-              className="text-xs md:text-sm py-2 px-4"
+              className="text-xs md:text-sm py-2 px-3.5"
             >
               Raw M3U
             </BrutalButton>
@@ -366,9 +390,15 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           )}
 
           {tab === 'm3u' && (
-            <div className="space-y-3">
-              <div className="grid grid-cols-12 gap-3">
-                <div className="col-span-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!loading) onImportM3UUrl(m3uUrl, m3uName);
+              }}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-4">
                   <BrutalTextInput
                     focusId="input-m3u-name"
                     label="Label (optional)"
@@ -377,12 +407,12 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                     onChange={setM3uName}
                   />
                 </div>
-                <div className="col-span-8">
+                <div className="sm:col-span-8">
                   <BrutalTextInput
                     focusId="input-m3u-url"
                     label="M3U / M3U8 URL"
                     value={m3uUrl}
-                    placeholder="https://example.com/playlist.m3u8"
+                    placeholder="http://provider.com/get.php?username=...&type=m3u_plus"
                     onChange={setM3uUrl}
                   />
                 </div>
@@ -393,10 +423,42 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                   variant="volt"
                   disabled={loading}
                   onPress={() => onImportM3UUrl(m3uUrl, m3uName)}
-                  className="px-6 py-2.5 text-sm"
+                  className="w-full sm:w-auto px-6 py-2.5 text-sm justify-center"
                 >
-                  {loading ? 'Loading...' : 'Add Playlist'}
+                  {loading ? 'Loading & Organizing...' : 'Add Playlist'}
                 </BrutalButton>
+              </div>
+            </form>
+          )}
+
+          {tab === 'file' && (
+            <div className="space-y-3">
+              <div className="border border-dashed border-[#3F3F4A] bg-[#0D0D10] p-6 text-center">
+                <div className="font-tv-display text-base text-paper">
+                  {uploadingFileName
+                    ? `Parsing ${uploadingFileName}...`
+                    : 'Choose an .m3u or .m3u8 file from your device'}
+                </div>
+                <p className="font-tv-mono text-xs text-muted mt-1.5">
+                  Parsed locally in your browser — supports large playlists (50 MB+ / 300,000+ channels) with zero upload limit.
+                </p>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".m3u,.m3u8,.txt,text/plain,*/*"
+                  onChange={handleLocalFileChange}
+                  className="hidden"
+                />
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    disabled={loading || Boolean(uploadingFileName)}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="bg-volt text-ink px-6 py-2.5 font-tv-display text-sm font-semibold cursor-pointer hover:bg-paper disabled:opacity-40"
+                  >
+                    {loading || uploadingFileName ? 'Parsing Playlist...' : 'Select .M3U File'}
+                  </button>
+                </div>
               </div>
             </div>
           )}
