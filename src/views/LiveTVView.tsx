@@ -262,9 +262,84 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   );
 
   return (
-    <div className="w-full h-full flex overflow-hidden bg-[#09090B]">
-      {/* ZONE 1 (23%): CLEAN LIVE GROUPS RAIL */}
-      <aside className="w-[23%] min-w-[230px] h-full flex flex-col border-r border-[#232329] bg-[#0B0B0E] overflow-hidden">
+    <div className="w-full h-full flex flex-col lg:flex-row overflow-hidden bg-[#09090B]">
+      {/* MOBILE TOP: Sticky 16:9 Live Preview + Horizontal Group Pills (< lg) */}
+      <div className="lg:hidden shrink-0 flex flex-col border-b border-[#232329] bg-[#0B0B0E]">
+        <div
+          onClick={() => {
+            if (currentInfoChannel) onTuneChannel(currentInfoChannel, true);
+          }}
+          className="relative w-full bg-black border-b border-[#1D1D23]"
+          style={{ aspectRatio: '16 / 9', maxHeight: '34vh' }}
+        >
+          <VideoPlayer
+            channel={previewChannel}
+            aspectRatio={aspectRatio}
+            muted={false}
+            compact
+            onStatusChange={(st) => setPreviewStatus(st)}
+            onTelemetryChange={handleTelemetry}
+            onTracksChange={onTracksChange}
+          />
+          <div className="absolute top-2.5 left-2.5 z-20 flex items-center space-x-2 pointer-events-none">
+            <span className="bg-black/75 border border-white/10 text-paper font-tv-mono text-[10px] px-2 py-0.5 flex items-center">
+              <span className="w-1.5 h-1.5 bg-[#E11D48] inline-block mr-1.5 animate-hard-blink" />
+              {previewStatus === 'playing' ? 'LIVE' : previewStatus.toUpperCase()}
+            </span>
+          </div>
+          {currentInfoChannel && (
+            <div className="absolute bottom-2.5 right-2.5 z-20 bg-black/80 border border-white/15 text-paper font-tv-mono text-[10px] px-2.5 py-1">
+              Fullscreen ⤢
+            </div>
+          )}
+        </div>
+
+        {/* Active channel strip on mobile */}
+        {currentInfoChannel && (
+          <div className="px-4 py-2.5 flex items-center justify-between gap-3 border-b border-[#1A1A20]">
+            <div className="min-w-0 flex-1">
+              <div className="font-tv-display text-sm text-paper truncate">
+                {currentInfoChannel.name}
+              </div>
+              <div className="font-tv-mono text-[11px] text-muted truncate">
+                {cleanGroupLabel(currentInfoChannel.group, 'live')}
+                {epg ? ` · ${epg.current.title}` : ''}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(currentInfoChannel)}
+              className="px-2.5 py-1 border border-[#26262E] font-tv-mono text-xs text-paper shrink-0"
+            >
+              {favoritesSet.has(currentInfoChannel.id) ? '★' : '☆'}
+            </button>
+          </div>
+        )}
+
+        {/* Horizontal Swipeable Live Groups Strip */}
+        <div className="flex items-center space-x-1.5 overflow-x-auto px-3 py-2">
+          {[...systemCategories, ...groupCategories].map((cat) => {
+            const active = selectedCategory === cat.id;
+            return (
+              <button
+                key={`mob-${cat.id}`}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3 py-1.5 font-tv-mono text-xs whitespace-nowrap border shrink-0 ${
+                  active
+                    ? 'bg-volt text-ink border-volt font-semibold'
+                    : 'bg-[#111114] text-muted border-[#232329]'
+                }`}
+              >
+                {cat.label} ({cat.count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* DESKTOP / TV ZONE 1 (23%): CLEAN LIVE GROUPS RAIL (lg+) */}
+      <aside className="hidden lg:flex w-[23%] min-w-[230px] h-full flex-col border-r border-[#232329] bg-[#0B0B0E] overflow-hidden">
         <div className="flex-1 overflow-y-auto py-3">
           <div className="mb-2">
             {systemCategories.map((cat) => (
@@ -303,9 +378,9 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
         </div>
       </aside>
 
-      {/* ZONE 2 (37%): VIRTUALIZED LIVE CHANNEL LIST */}
-      <section className="w-[37%] h-full flex flex-col border-r border-[#232329] bg-[#09090B] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
+      {/* ZONE 2 (Mobile full width / Desktop 37%): VIRTUALIZED LIVE CHANNEL LIST */}
+      <section className="flex-1 lg:flex-none lg:w-[37%] min-h-0 lg:h-full flex flex-col lg:border-r border-[#232329] bg-[#09090B] overflow-hidden">
+        <div className="hidden lg:flex px-5 py-3.5 border-b border-[#1D1D23] items-center justify-between shrink-0">
           <span className="font-tv-display text-sm md:text-base text-paper truncate pr-3">
             {selectedCategoryLabel}
           </span>
@@ -323,7 +398,18 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
             activeChannelId={previewChannel?.id || null}
             highlightedChannelId={highlightedChannel?.id || null}
             onHighlightChannel={handleHighlightChannel}
-            onSelectChannel={(ch) => onTuneChannel(ch, true)}
+            onSelectChannel={(ch) => {
+              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                if (previewChannel?.id === ch.id) {
+                  onTuneChannel(ch, true);
+                } else {
+                  setHighlightedChannel(ch);
+                  setPreviewChannel(ch);
+                }
+              } else {
+                onTuneChannel(ch, true);
+              }
+            }}
             onExitLeft={handleExitListLeft}
             onExitRight={handleExitListRight}
             scope={scope}
@@ -331,8 +417,8 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
         </div>
       </section>
 
-      {/* ZONE 3 (40%): CINEMATIC LIVE PREVIEW + EDITORIAL EPG PANEL */}
-      <section className="w-[40%] h-full flex flex-col bg-[#09090B] p-6 overflow-hidden">
+      {/* DESKTOP / TV ZONE 3 (40%): CINEMATIC LIVE PREVIEW + EDITORIAL EPG PANEL (lg+) */}
+      <section className="hidden lg:flex w-[40%] h-full flex-col bg-[#09090B] p-6 overflow-hidden">
         <div
           {...previewFocusProps}
           className="tv-focusable-frame relative w-full bg-black border border-[#232329] shrink-0"

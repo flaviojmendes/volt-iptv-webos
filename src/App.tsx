@@ -166,7 +166,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
   }, [props.numericDigits, props.liveChannels, props.channels]);
 
   return (
-    <div className="w-screen h-screen flex flex-col bg-[#09090B] text-paper overflow-hidden select-none">
+    <div className="w-screen h-screen h-[100dvh] flex flex-col bg-[#09090B] text-paper overflow-hidden select-none">
       {!props.isFullscreen && (
         <>
           <TopNavBar
@@ -270,6 +270,8 @@ const AppShell: React.FC<AppShellProps> = (props) => {
             isFavorite={
               props.activeChannel ? props.favoritesSet.has(props.activeChannel.id) : false
             }
+            activeView={props.activeView}
+            onSelectView={props.onSelectView}
           />
         </>
       )}

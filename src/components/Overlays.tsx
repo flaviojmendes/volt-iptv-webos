@@ -33,27 +33,27 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   ];
 
   return (
-    <header className="w-full h-14 shrink-0 bg-[#09090B] border-b border-[#232329] px-7 flex items-center justify-between">
+    <header className="w-full h-12 lg:h-14 shrink-0 bg-[#09090B] border-b border-[#232329] px-4 lg:px-7 flex items-center justify-between">
       {/* Minimalist Architectural Wordmark + Quiet Playlist Context */}
-      <div className="flex items-center space-x-4 min-w-0">
+      <div className="flex items-center space-x-3 lg:space-x-4 min-w-0">
         <div className="flex items-center space-x-2 shrink-0">
           <span className="w-2.5 h-2.5 bg-volt inline-block" />
-          <span className="font-tv-display text-lg font-bold tracking-tight text-paper">
+          <span className="font-tv-display text-base lg:text-lg font-bold tracking-tight text-paper">
             VOLT
           </span>
         </div>
 
-        <span className="h-4 w-px bg-[#232329] hidden xl:inline-block shrink-0" />
+        <span className="h-4 w-px bg-[#232329] shrink-0" />
 
-        <span className="hidden xl:inline-block font-tv-mono text-xs text-muted truncate max-w-[240px]">
+        <span className="font-tv-mono text-[11px] lg:text-xs text-muted truncate max-w-[160px] sm:max-w-[240px]">
           {activePlaylist
             ? `${activePlaylist.name} · ${channelCount.toLocaleString()}`
             : 'No playlist'}
         </span>
       </div>
 
-      {/* Quiet Editorial Navigation Tabs */}
-      <nav className="flex items-center space-x-1">
+      {/* Desktop / TV Editorial Navigation Tabs */}
+      <nav className="hidden lg:flex items-center space-x-1">
         {navItems.map((item) => {
           const isCurrent = activeView === item.view;
           return (
@@ -82,9 +82,17 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
         })}
       </nav>
 
-      {/* Quiet Monospace Clock */}
-      <div className="flex items-center space-x-2.5 shrink-0">
-        <span className="font-tv-mono text-sm md:text-base text-muted font-medium">
+      {/* Quiet Monospace Clock (+ Sync Portal link on mobile web) */}
+      <div className="flex items-center space-x-3 shrink-0">
+        {typeof window !== 'undefined' && window.location.pathname.startsWith('/watch') && (
+          <a
+            href="/"
+            className="lg:hidden font-tv-mono text-[11px] text-volt border border-[#2C2C35] px-2 py-0.5"
+          >
+            TV Sync
+          </a>
+        )}
+        <span className="font-tv-mono text-xs lg:text-base text-muted font-medium">
           {formatFullClock(nowMs)}
         </span>
       </div>
@@ -95,14 +103,52 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 interface RemoteLegendBarProps {
   onColorPress: (color: 'RED' | 'GREEN' | 'YELLOW' | 'BLUE') => void;
   isFavorite?: boolean;
+  activeView?: AppView;
+  onSelectView?: (view: AppView) => void;
 }
 
 export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = ({
   onColorPress,
   isFavorite = false,
+  activeView,
+  onSelectView,
 }) => {
+  const mobileTabs: Array<{ view: AppView; label: string }> = [
+    { view: 'live', label: 'Live' },
+    { view: 'movies', label: 'Movies' },
+    { view: 'series', label: 'Series' },
+    { view: 'search', label: 'Search' },
+    { view: 'onboarding', label: 'Lists' },
+  ];
+
   return (
-    <footer className="w-full h-9 shrink-0 bg-[#09090B] border-t border-[#1D1D23] px-7 flex items-center justify-between font-tv-mono text-xs text-muted">
+    <>
+      {/* Mobile / Tablet Touch Bottom Nav (< lg) */}
+      {onSelectView && (
+        <nav className="lg:hidden w-full shrink-0 bg-[#0B0B0E] border-t border-[#232329] grid grid-cols-5">
+          {mobileTabs.map((t) => {
+            const active = activeView === t.view;
+            return (
+              <button
+                key={t.view}
+                type="button"
+                onClick={() => onSelectView(t.view)}
+                className={`py-3 text-center font-tv-display text-xs relative transition-colors ${
+                  active ? 'text-paper font-semibold bg-[#141418]' : 'text-muted'
+                }`}
+              >
+                {active && (
+                  <span className="absolute top-0 left-3 right-3 h-[2px] bg-volt" />
+                )}
+                {t.label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* Desktop / TV Remote Legend Strip (lg+) */}
+      <footer className="hidden lg:flex w-full h-9 shrink-0 bg-[#09090B] border-t border-[#1D1D23] px-7 items-center justify-between font-tv-mono text-xs text-muted">
       <div className="flex items-center space-x-6">
         <button
           type="button"
@@ -148,6 +194,7 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = ({
         <span>Back Return</span>
       </div>
     </footer>
+    </>
   );
 };
 

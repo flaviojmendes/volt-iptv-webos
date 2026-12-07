@@ -15,12 +15,19 @@ interface SeriesViewProps {
   scope?: string;
 }
 
-const COLS = 4;
-const ROW_HEIGHT = 270;
+const ROW_HEIGHT = 256;
 const OVERSCAN_ROWS = 2;
+
+function getGridCols(): number {
+  if (typeof window === 'undefined') return 4;
+  if (window.innerWidth < 640) return 2;
+  if (window.innerWidth < 1024) return 3;
+  return 4;
+}
 
 interface ShowCardProps {
   show: SeriesShow;
+  cols: number;
   rowIndex: number;
   colIndex: number;
   totalItems: number;
@@ -34,6 +41,7 @@ interface ShowCardProps {
 const ShowCard: React.FC<ShowCardProps> = React.memo(
   ({
     show,
+    cols,
     rowIndex,
     colIndex,
     totalItems,
@@ -44,7 +52,7 @@ const ShowCard: React.FC<ShowCardProps> = React.memo(
     onExitLeft,
   }) => {
     const [imgErr, setImgErr] = useState(false);
-    const flatIdx = rowIndex * COLS + colIndex;
+    const flatIdx = rowIndex * cols + colIndex;
 
     const { focusProps } = useFocusable({
       id: `show-card-${show.id}`,
@@ -59,21 +67,21 @@ const ShowCard: React.FC<ShowCardProps> = React.memo(
           return true;
         }
         if (dir === 'RIGHT') {
-          if (colIndex < COLS - 1 && flatIdx + 1 < totalItems) {
+          if (colIndex < cols - 1 && flatIdx + 1 < totalItems) {
             onStepIndex(flatIdx + 1);
           }
           return true;
         }
         if (dir === 'UP') {
           if (rowIndex > 0) {
-            onStepIndex(flatIdx - COLS);
+            onStepIndex(flatIdx - cols);
             return true;
           }
           return false;
         }
         if (dir === 'DOWN') {
-          if (flatIdx + COLS < totalItems) {
-            onStepIndex(flatIdx + COLS);
+          if (flatIdx + cols < totalItems) {
+            onStepIndex(flatIdx + cols);
             return true;
           }
           return true;
@@ -136,6 +144,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(600);
+  const [cols, setCols] = useState<number>(() => getGridCols());
   const pendingFocusRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -164,7 +173,10 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   useEffect(() => {
     const el = gridRef.current;
     if (!el) return;
-    const measure = () => setViewportH(el.clientHeight || 600);
+    const measure = () => {
+      setViewportH(el.clientHeight || 600);
+      setCols(getGridCols());
+    };
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
@@ -181,7 +193,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedShow]);
 
-  const totalRows = Math.ceil(filteredShows.length / COLS);
+  const totalRows = Math.ceil(filteredShows.length / cols);
   const startRow = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
   const visibleRowCount = Math.ceil(viewportH / ROW_HEIGHT) + OVERSCAN_ROWS * 2;
   const endRow = Math.min(totalRows, startRow + visibleRowCount);
@@ -198,7 +210,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     (targetIndex: number) => {
       const target = filteredShows[targetIndex];
       if (!target) return;
-      const targetRow = Math.floor(targetIndex / COLS);
+      const targetRow = Math.floor(targetIndex / cols);
       const el = gridRef.current;
       if (el) {
         const top = targetRow * ROW_HEIGHT;
@@ -218,7 +230,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
       setFocus(id, { scroll: false });
       setHighlightedShow(target);
     },
-    [filteredShows, viewportH, setFocus]
+    [filteredShows, viewportH, cols, setFocus]
   );
 
   const selectGroupAndFocus = useCallback(
@@ -251,17 +263,17 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     return (
       <div className="w-full h-full flex flex-col bg-[#09090B] overflow-hidden">
         {/* Show Header */}
-        <div className="px-8 py-5 border-b border-[#232329] bg-[#0C0C0F] flex items-center justify-between gap-6 shrink-0">
-          <div className="flex items-center space-x-5 min-w-0 flex-1">
+        <div className="px-4 py-4 lg:px-8 lg:py-5 border-b border-[#232329] bg-[#0C0C0F] flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center space-x-4 lg:space-x-5 min-w-0 flex-1">
             {selectedShow.logo && (
               <img
                 src={selectedShow.logo}
                 alt={selectedShow.title}
-                className="w-16 h-24 object-cover border border-[#232329] shrink-0"
+                className="w-14 h-20 lg:w-16 lg:h-24 object-cover border border-[#232329] shrink-0"
               />
             )}
             <div className="min-w-0">
-              <div className="flex items-center space-x-2 font-tv-mono text-xs text-muted">
+              <div className="flex items-center flex-wrap gap-x-2 font-tv-mono text-xs text-muted">
                 <span className="text-volt">{selectedShow.group}</span>
                 {selectedShow.year && (
                   <>
@@ -275,15 +287,15 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
                   {selectedShow.seasons.length === 1 ? 'Season' : 'Seasons'}
                 </span>
                 <span>·</span>
-                <span>{selectedShow.totalEpisodes} Episodes</span>
+                <span>{selectedShow.totalEpisodes} Ep</span>
               </div>
-              <h1 className="font-tv-display text-3xl text-paper truncate mt-1">
+              <h1 className="font-tv-display text-xl lg:text-3xl text-paper truncate mt-1">
                 {selectedShow.title}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <BrutalButton
               focusId="series-back-btn"
               scope={scope}
@@ -315,7 +327,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
         </div>
 
         {/* Season Tabs */}
-        <div className="px-8 py-3 border-b border-[#1D1D23] flex items-center space-x-2 overflow-x-auto shrink-0">
+        <div className="px-4 lg:px-8 py-3 border-b border-[#1D1D23] flex items-center space-x-2 overflow-x-auto shrink-0">
           {selectedShow.seasons.map((season) => {
             const isCur = season.seasonNumber === activeSeason?.seasonNumber;
             return (
@@ -338,7 +350,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
         </div>
 
         {/* Episode List */}
-        <div className="flex-1 overflow-y-auto px-8 py-5">
+        <div className="flex-1 overflow-y-auto px-4 py-4 lg:px-8 lg:py-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
             {(activeSeason?.episodes || []).map((ep) => (
               <BrutalButton
@@ -387,9 +399,34 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   );
 
   return (
-    <div className="w-full h-full flex overflow-hidden bg-[#09090B]">
-      {/* LEFT SERIES GROUPS SIDEBAR (22%) */}
-      <aside className="w-[22%] min-w-[220px] h-full border-r border-[#232329] bg-[#0B0B0E] flex flex-col overflow-hidden">
+    <div className="w-full h-full flex flex-col lg:flex-row overflow-hidden bg-[#09090B]">
+      {/* MOBILE HORIZONTAL SERIES CATEGORY STRIP (< lg) */}
+      <div className="lg:hidden shrink-0 border-b border-[#232329] bg-[#0B0B0E] flex items-center space-x-1.5 overflow-x-auto px-3 py-2.5">
+        {[
+          { id: 'ALL', label: 'All Series', count: shows.length },
+          { id: 'FAVORITES', label: 'Favorites', count: favShowCount },
+          ...groups,
+        ].map((g) => {
+          const active = selectedGroup === g.id;
+          return (
+            <button
+              key={`mob-s-${g.id}`}
+              type="button"
+              onClick={() => setSelectedGroup(g.id)}
+              className={`px-3 py-1.5 font-tv-mono text-xs whitespace-nowrap border shrink-0 ${
+                active
+                  ? 'bg-volt text-ink border-volt font-semibold'
+                  : 'bg-[#111114] text-muted border-[#232329]'
+              }`}
+            >
+              {g.label} ({g.count})
+            </button>
+          );
+        })}
+      </div>
+
+      {/* LEFT SERIES GROUPS SIDEBAR (22%, lg+) */}
+      <aside className="hidden lg:flex w-[22%] min-w-[220px] h-full border-r border-[#232329] bg-[#0B0B0E] flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto py-3">
           <SeriesGroupRow
             id="series-cat-ALL"
@@ -435,7 +472,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
       {/* RIGHT: FEATURED SHOW + VIRTUALIZED SHOW POSTER GRID */}
       <section className="flex-1 h-full flex flex-col overflow-hidden bg-[#09090B]">
         {highlightedShow && (
-          <div className="px-7 py-4 border-b border-[#1D1D23] bg-[#0C0C0F] flex items-center justify-between gap-6 shrink-0">
+          <div className="hidden lg:flex px-7 py-4 border-b border-[#1D1D23] bg-[#0C0C0F] items-center justify-between gap-6 shrink-0">
             <div className="min-w-0 flex-1">
               <div className="flex items-center space-x-2 font-tv-mono text-xs text-muted">
                 <span className="text-volt">{highlightedShow.group}</span>
@@ -467,7 +504,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
         <div
           ref={gridRef}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-          className="flex-1 overflow-y-auto px-7 py-5"
+          className="flex-1 overflow-y-auto px-3.5 py-4 lg:px-7 lg:py-5"
           style={{ willChange: 'scroll-position' }}
         >
           {filteredShows.length === 0 ? (
@@ -478,7 +515,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
             <div style={{ height: `${totalRows * ROW_HEIGHT}px`, position: 'relative', width: '100%' }}>
               {Array.from({ length: Math.max(0, endRow - startRow) }, (_, i) => {
                 const rowIdx = startRow + i;
-                const rowItems = filteredShows.slice(rowIdx * COLS, rowIdx * COLS + COLS);
+                const rowItems = filteredShows.slice(rowIdx * cols, rowIdx * cols + cols);
                 return (
                   <div
                     key={rowIdx}
@@ -487,15 +524,17 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
                       top: 0,
                       left: 0,
                       right: 0,
-                      height: `${ROW_HEIGHT - 16}px`,
+                      height: `${ROW_HEIGHT - 14}px`,
                       transform: `translate3d(0, ${rowIdx * ROW_HEIGHT}px, 0)`,
+                      gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
                     }}
-                    className="grid grid-cols-4 gap-4"
+                    className="grid gap-3 lg:gap-4"
                   >
                     {rowItems.map((show, cIdx) => (
                       <ShowCard
                         key={show.id}
                         show={show}
+                        cols={cols}
                         rowIndex={rowIdx}
                         colIndex={cIdx}
                         totalItems={filteredShows.length}

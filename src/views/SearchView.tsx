@@ -145,9 +145,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
   ];
 
   return (
-    <div className="w-full h-full flex bg-[#09090B] overflow-hidden">
-      {/* LEFT (42%): Smart Input + Filter Tabs + 10-Foot Keyboard */}
-      <div className="w-[42%] h-full border-r border-[#232329] p-6 flex flex-col justify-between bg-[#0B0B0E] overflow-y-auto">
+    <div className="w-full h-full flex flex-col lg:flex-row bg-[#09090B] overflow-hidden">
+      {/* LEFT (Mobile full width top bar / Desktop 42%): Smart Input + Filter Tabs + TV OSK */}
+      <div className="w-full lg:w-[42%] lg:h-full border-b lg:border-b-0 lg:border-r border-[#232329] p-4 lg:p-6 flex flex-col justify-between bg-[#0B0B0E] shrink-0 lg:overflow-y-auto">
         <div>
           <div className="flex items-center justify-between font-tv-mono text-[11px] text-muted uppercase tracking-widest mb-2">
             <span>Search Live · Movies · Series</span>
@@ -203,8 +203,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
           </div>
         </div>
 
-        {/* Clean 10-Foot QWERTY Keyboard */}
-        <div className="mt-5 space-y-1.5">
+        {/* Clean 10-Foot QWERTY Keyboard (Desktop / TV only; mobile uses native touch keyboard) */}
+        <div className="hidden lg:block mt-5 space-y-1.5">
           {KEYBOARD_ROWS.map((row, rIdx) => (
             <div key={rIdx} className="grid grid-cols-10 gap-1.5">
               {row.map((keyChar, cIdx) => {
@@ -305,9 +305,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
       </div>
 
-      {/* RIGHT (58%): Quick Chips / Recent + Ranked Unified Results */}
-      <div className="w-[58%] h-full flex flex-col bg-[#09090B] overflow-hidden">
-        <div className="px-7 py-3.5 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
+      {/* RIGHT (Mobile flex-1 / Desktop 58%): Quick Chips / Recent + Ranked Unified Results */}
+      <div className="flex-1 lg:flex-none lg:w-[58%] min-h-0 lg:h-full flex flex-col bg-[#09090B] overflow-hidden">
+        <div className="px-4 lg:px-7 py-3 lg:py-3.5 border-b border-[#1D1D23] flex items-center justify-between shrink-0">
           <span className="font-tv-display text-base text-paper truncate pr-3">
             {query ? `Matches for "${query}"` : 'Discover & Quick Search'}
           </span>
@@ -326,7 +326,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
         {/* Recent Searches & Quick Topic Shortcuts when query is empty */}
         {!query && (recentSearches.length > 0 || quickTopics.length > 0) && (
-          <div className="px-7 py-3.5 border-b border-[#1A1A20] bg-[#0B0B0E] space-y-2.5 shrink-0">
+          <div className="px-4 lg:px-7 py-3 border-b border-[#1A1A20] bg-[#0B0B0E] space-y-2.5 shrink-0">
             {recentSearches.length > 0 && (
               <div className="flex items-center flex-wrap gap-1.5">
                 <span className="font-tv-mono text-[11px] text-[#666672] uppercase mr-2">
@@ -381,7 +381,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 xl:grid-cols-2 gap-2.5 content-start">
+          <div className="flex-1 overflow-y-auto p-4 lg:p-6 grid grid-cols-1 xl:grid-cols-2 gap-2.5 content-start">
             {results.map((item) => {
               if (item.kind === 'series') {
                 const show = item.show;

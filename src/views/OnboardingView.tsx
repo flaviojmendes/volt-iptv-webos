@@ -198,9 +198,9 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   };
 
   return (
-    <div className="w-full h-full flex overflow-hidden bg-[#09090B]">
-      {/* LEFT (58%): Saved Playlists + Quick Demo + Direct Add */}
-      <div className="w-[58%] h-full border-r border-[#232329] p-7 flex flex-col space-y-6 overflow-y-auto">
+    <div className="w-full h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-[#09090B]">
+      {/* LEFT (Mobile full width / Desktop 58%): Saved Playlists + Quick Demo + Direct Add */}
+      <div className="w-full lg:w-[58%] lg:h-full border-b lg:border-b-0 lg:border-r border-[#232329] p-5 lg:p-7 flex flex-col space-y-6 lg:overflow-y-auto shrink-0">
         {/* Header + Quick Demo Actions */}
         <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[#1D1D23]">
           <div>
@@ -476,8 +476,8 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
         </div>
       </div>
 
-      {/* RIGHT (42%): CLEAN PHONE QR SYNC PANEL */}
-      <div className="w-[42%] h-full bg-[#0C0C0F] p-7 flex flex-col justify-between overflow-y-auto">
+      {/* RIGHT (Mobile full width / Desktop 42%): CLEAN PHONE QR SYNC PANEL */}
+      <div className="w-full lg:w-[42%] lg:h-full bg-[#0C0C0F] p-5 lg:p-7 flex flex-col justify-between lg:overflow-y-auto shrink-0">
         <div>
           <div className="flex items-center justify-between">
             <span className="font-tv-mono text-xs text-muted uppercase tracking-widest">

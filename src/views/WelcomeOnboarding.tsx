@@ -216,13 +216,13 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
   return (
     <div className="fixed inset-0 z-40 bg-[#09090B] text-paper flex flex-col overflow-hidden select-none">
       {/* Minimalist Architectural Top Progress Rail */}
-      <header className="h-16 px-10 border-b border-[#232329] flex items-center justify-between shrink-0">
+      <header className="h-14 lg:h-16 px-4 lg:px-10 border-b border-[#232329] flex items-center justify-between shrink-0">
         <div className="flex items-center space-x-2.5">
           <span className="w-2.5 h-2.5 bg-volt inline-block" />
-          <span className="font-tv-display text-lg font-bold tracking-tight">VOLT</span>
+          <span className="font-tv-display text-base lg:text-lg font-bold tracking-tight">VOLT</span>
         </div>
 
-        <div className="flex items-center space-x-8 font-tv-mono text-xs">
+        <div className="flex items-center space-x-3 sm:space-x-8 font-tv-mono text-[11px] lg:text-xs">
           {stepsMeta.map((s) => {
             const active = step === s.num;
             const done = step > s.num;
@@ -259,25 +259,25 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
       </header>
 
       {/* Main Stage */}
-      <main className="flex-1 min-h-0 flex items-center justify-center p-10 overflow-y-auto">
+      <main className="flex-1 min-h-0 flex items-start lg:items-center justify-center p-5 sm:p-8 lg:p-10 overflow-y-auto">
         {/* ================= STEP 1: WELCOME ================= */}
         {step === 1 && (
-          <div className="w-full max-w-4xl">
+          <div className="w-full max-w-4xl py-4">
             <div className="font-tv-mono text-xs text-volt uppercase tracking-[0.2em]">
               LG webOS &amp; Web Media Engine
             </div>
 
-            <h1 className="font-tv-display text-5xl md:text-6xl text-paper leading-[1.06] tracking-tight mt-4">
+            <h1 className="font-tv-display text-3xl sm:text-5xl md:text-6xl text-paper leading-[1.08] tracking-tight mt-3">
               Television, stripped to essentials.
             </h1>
 
-            <p className="text-lg md:text-xl text-muted mt-5 max-w-2xl leading-relaxed">
+            <p className="text-base sm:text-lg md:text-xl text-muted mt-4 max-w-2xl leading-relaxed">
               Bring your own M3U or Xtream playlist. VOLT automatically separates Live TV, Movies, and Series into clean seasons and instant search.
             </p>
 
             {/* 3-Column Swiss Spec Strip */}
-            <div className="mt-10 grid grid-cols-3 border-t border-b border-[#232329] divide-x divide-[#232329]">
-              <div className="py-5 pr-6">
+            <div className="mt-7 lg:mt-10 grid grid-cols-1 sm:grid-cols-3 border-t border-b border-[#232329] divide-y sm:divide-y-0 sm:divide-x divide-[#232329]">
+              <div className="py-4 sm:py-5 sm:pr-6">
                 <div className="font-tv-mono text-xs text-volt">01</div>
                 <div className="font-tv-display text-base text-paper mt-1">
                   Live · Movies · Series
@@ -286,7 +286,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                   Clean live channel groups, movie posters, and episodes grouped by season.
                 </div>
               </div>
-              <div className="py-5 px-6">
+              <div className="py-4 sm:py-5 sm:px-6">
                 <div className="font-tv-mono text-xs text-volt">02</div>
                 <div className="font-tv-display text-base text-paper mt-1">
                   Zero Remote Typing
@@ -295,7 +295,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                   Scan a QR code with your phone to send any M3U URL, file, or Xtream login.
                 </div>
               </div>
-              <div className="py-5 pl-6">
+              <div className="py-4 sm:py-5 sm:pl-6">
                 <div className="font-tv-mono text-xs text-volt">03</div>
                 <div className="font-tv-display text-base text-paper mt-1">
                   Native 4K Playback

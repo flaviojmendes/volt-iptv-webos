@@ -91,39 +91,48 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
 
       {/* QUIET TOP STATUS STRIP (Auto-hides after 4s) */}
       <div
-        className={`fixed top-0 left-0 right-0 z-40 px-8 py-6 transition-opacity duration-200 ${
+        className={`fixed top-0 left-0 right-0 z-40 px-4 py-3 lg:px-8 lg:py-6 transition-opacity duration-200 ${
           osdVisible || status === 'error' ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="flex items-center justify-between">
-          <div className="bg-[#09090B]/90 border border-[#232329] px-4 py-2 flex items-center space-x-3 font-tv-mono text-xs">
-            <span className="flex items-center text-paper font-semibold">
-              <span className="w-2 h-2 bg-[#E11D48] inline-block mr-2 animate-hard-blink" />
-              {status === 'paused' ? 'PAUSED' : 'LIVE'}
-            </span>
-            <span className="text-[#3F3F4A]">|</span>
-            <span className="text-muted">
-              {telemetry.protocol} · {telemetry.width}×{telemetry.height} · {telemetry.fps}fps
-              {telemetry.bitrateKbps > 0 ? ` · ${(telemetry.bitrateKbps / 1000).toFixed(1)} Mbps` : ''}
-            </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2">
+            <button
+              type="button"
+              onClick={onMinimizeToGuide}
+              className="lg:hidden bg-[#09090B]/90 border border-[#2C2C35] text-paper font-tv-mono text-xs px-3 py-1.5"
+            >
+              ← Back
+            </button>
+            <div className="bg-[#09090B]/90 border border-[#232329] px-3 lg:px-4 py-1.5 lg:py-2 flex items-center space-x-2.5 font-tv-mono text-xs">
+              <span className="flex items-center text-paper font-semibold">
+                <span className="w-2 h-2 bg-[#E11D48] inline-block mr-2 animate-hard-blink" />
+                {status === 'paused' ? 'PAUSED' : 'LIVE'}
+              </span>
+              <span className="hidden sm:inline text-[#3F3F4A]">|</span>
+              <span className="hidden sm:inline text-muted">
+                {telemetry.protocol} · {telemetry.width}×{telemetry.height} · {telemetry.fps}fps
+                {telemetry.bitrateKbps > 0 ? ` · ${(telemetry.bitrateKbps / 1000).toFixed(1)} Mbps` : ''}
+              </span>
+            </div>
           </div>
 
-          <div className="bg-[#09090B]/90 border border-[#232329] px-4 py-2 flex items-center space-x-4 font-tv-mono text-xs">
-            <span className="text-muted">CH ± Zap · BACK Guide</span>
-            <span className="text-paper font-semibold text-sm">{formatFullClock(nowMs)}</span>
+          <div className="bg-[#09090B]/90 border border-[#232329] px-3 lg:px-4 py-1.5 lg:py-2 flex items-center space-x-4 font-tv-mono text-xs">
+            <span className="hidden lg:inline text-muted">CH ± Zap · BACK Guide</span>
+            <span className="text-paper font-semibold text-xs lg:text-sm">{formatFullClock(nowMs)}</span>
           </div>
         </div>
       </div>
 
       {/* MINIMALIST ARCHITECTURAL BOTTOM OSD BAR */}
       <div
-        className={`fixed bottom-0 left-0 right-0 z-40 px-8 pb-7 transition-transform duration-200 ${
+        className={`fixed bottom-0 left-0 right-0 z-40 px-3 pb-3 lg:px-8 lg:pb-7 transition-transform duration-200 ${
           osdVisible || status === 'error'
             ? 'translate-y-0 opacity-100'
             : 'translate-y-full opacity-0 pointer-events-none'
         }`}
       >
-        <div className="bg-[#09090B]/95 border border-[#26262E] p-6">
+        <div className="bg-[#09090B]/95 border border-[#26262E] p-4 lg:p-6">
           <div className="flex items-center justify-between gap-6">
             <div className="flex items-center min-w-0 flex-1">
               {/* Quiet Channel Number */}

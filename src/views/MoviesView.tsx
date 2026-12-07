@@ -13,12 +13,19 @@ interface MoviesViewProps {
   scope?: string;
 }
 
-const COLS = 4;
-const ROW_HEIGHT = 270;
+const ROW_HEIGHT = 256;
 const OVERSCAN_ROWS = 2;
+
+function getGridCols(): number {
+  if (typeof window === 'undefined') return 4;
+  if (window.innerWidth < 640) return 2;
+  if (window.innerWidth < 1024) return 3;
+  return 4;
+}
 
 interface MovieCardProps {
   movie: Channel;
+  cols: number;
   rowIndex: number;
   colIndex: number;
   totalItems: number;
@@ -33,6 +40,7 @@ interface MovieCardProps {
 const MovieCard: React.FC<MovieCardProps> = React.memo(
   ({
     movie,
+    cols,
     rowIndex,
     colIndex,
     totalItems,
@@ -44,7 +52,7 @@ const MovieCard: React.FC<MovieCardProps> = React.memo(
     onExitLeft,
   }) => {
     const [imgErr, setImgErr] = useState(false);
-    const flatIdx = rowIndex * COLS + colIndex;
+    const flatIdx = rowIndex * cols + colIndex;
 
     const { focusProps } = useFocusable({
       id: `movie-card-${movie.id}`,
@@ -59,21 +67,21 @@ const MovieCard: React.FC<MovieCardProps> = React.memo(
           return true;
         }
         if (dir === 'RIGHT') {
-          if (colIndex < COLS - 1 && flatIdx + 1 < totalItems) {
+          if (colIndex < cols - 1 && flatIdx + 1 < totalItems) {
             onStepIndex(flatIdx + 1);
           }
           return true;
         }
         if (dir === 'UP') {
           if (rowIndex > 0) {
-            onStepIndex(flatIdx - COLS);
+            onStepIndex(flatIdx - cols);
             return true;
           }
           return false; // let spatial nav move up to Featured / Top Nav
         }
         if (dir === 'DOWN') {
-          if (flatIdx + COLS < totalItems) {
-            onStepIndex(flatIdx + COLS);
+          if (flatIdx + cols < totalItems) {
+            onStepIndex(flatIdx + cols);
             return true;
           }
           return true;
@@ -139,6 +147,7 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(600);
+  const [cols, setCols] = useState<number>(() => getGridCols());
   const pendingFocusRef = useRef<string | null>(null);
 
   const { systemGroups, genreGroups, groupByChannelId } = useMemo(() => {
@@ -170,7 +179,10 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
   useEffect(() => {
     const el = gridRef.current;
     if (!el) return;
-    const measure = () => setViewportH(el.clientHeight || 600);
+    const measure = () => {
+      setViewportH(el.clientHeight || 600);
+      setCols(getGridCols());
+    };
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
@@ -195,7 +207,7 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const totalRows = Math.ceil(filteredMovies.length / COLS);
+  const totalRows = Math.ceil(filteredMovies.length / cols);
   const startRow = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
   const visibleRowCount = Math.ceil(viewportH / ROW_HEIGHT) + OVERSCAN_ROWS * 2;
   const endRow = Math.min(totalRows, startRow + visibleRowCount);
@@ -212,7 +224,7 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     (targetIndex: number) => {
       const target = filteredMovies[targetIndex];
       if (!target) return;
-      const targetRow = Math.floor(targetIndex / COLS);
+      const targetRow = Math.floor(targetIndex / cols);
       const el = gridRef.current;
       if (el) {
         const top = targetRow * ROW_HEIGHT;
@@ -232,7 +244,7 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
       setFocus(id, { scroll: false });
       setHighlighted(target);
     },
-    [filteredMovies, viewportH, setFocus]
+    [filteredMovies, viewportH, cols, setFocus]
   );
 
   const selectGenreAndFocus = useCallback(
@@ -271,9 +283,30 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
   }
 
   return (
-    <div className="w-full h-full flex overflow-hidden bg-[#09090B]">
-      {/* LEFT GENRES SIDEBAR (22%) */}
-      <aside className="w-[22%] min-w-[220px] h-full border-r border-[#232329] bg-[#0B0B0E] flex flex-col overflow-hidden">
+    <div className="w-full h-full flex flex-col lg:flex-row overflow-hidden bg-[#09090B]">
+      {/* MOBILE HORIZONTAL GENRE STRIP (< lg) */}
+      <div className="lg:hidden shrink-0 border-b border-[#232329] bg-[#0B0B0E] flex items-center space-x-1.5 overflow-x-auto px-3 py-2.5">
+        {[...systemGroups, ...genreGroups].map((g) => {
+          const active = selectedGenre === g.id;
+          return (
+            <button
+              key={`mob-m-${g.id}`}
+              type="button"
+              onClick={() => setSelectedGenre(g.id)}
+              className={`px-3 py-1.5 font-tv-mono text-xs whitespace-nowrap border shrink-0 ${
+                active
+                  ? 'bg-volt text-ink border-volt font-semibold'
+                  : 'bg-[#111114] text-muted border-[#232329]'
+              }`}
+            >
+              {g.label} ({g.count})
+            </button>
+          );
+        })}
+      </div>
+
+      {/* LEFT GENRES SIDEBAR (22%, lg+) */}
+      <aside className="hidden lg:flex w-[22%] min-w-[220px] h-full border-r border-[#232329] bg-[#0B0B0E] flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto py-3">
           {systemGroups.map((g) => {
             const active = selectedGenre === g.id;
@@ -315,9 +348,9 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
 
       {/* RIGHT: FEATURED STRIP + VIRTUALIZED POSTER GRID (78%) */}
       <section className="flex-1 h-full flex flex-col overflow-hidden bg-[#09090B]">
-        {/* Featured Movie Bar */}
+        {/* Featured Movie Bar (Desktop/TV) */}
         {highlighted && (
-          <div className="px-7 py-4 border-b border-[#1D1D23] bg-[#0C0C0F] flex items-center justify-between gap-6 shrink-0">
+          <div className="hidden lg:flex px-7 py-4 border-b border-[#1D1D23] bg-[#0C0C0F] items-center justify-between gap-6 shrink-0">
             <div className="min-w-0 flex-1">
               <div className="flex items-center space-x-2 font-tv-mono text-xs text-muted">
                 <span className="text-volt">{cleanGroupLabel(highlighted.group, 'movie')}</span>
@@ -358,11 +391,11 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
           </div>
         )}
 
-        {/* 60fps Virtualized 4-Column Poster Grid */}
+        {/* 60fps Virtualized Responsive Poster Grid (2/3/4 cols) */}
         <div
           ref={gridRef}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-          className="flex-1 overflow-y-auto px-7 py-5"
+          className="flex-1 overflow-y-auto px-3.5 py-4 lg:px-7 lg:py-5"
           style={{ willChange: 'scroll-position' }}
         >
           {filteredMovies.length === 0 ? (
@@ -373,7 +406,7 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
             <div style={{ height: `${totalRows * ROW_HEIGHT}px`, position: 'relative', width: '100%' }}>
               {Array.from({ length: Math.max(0, endRow - startRow) }, (_, i) => {
                 const rowIdx = startRow + i;
-                const rowItems = filteredMovies.slice(rowIdx * COLS, rowIdx * COLS + COLS);
+                const rowItems = filteredMovies.slice(rowIdx * cols, rowIdx * cols + cols);
                 return (
                   <div
                     key={rowIdx}
@@ -382,15 +415,17 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
                       top: 0,
                       left: 0,
                       right: 0,
-                      height: `${ROW_HEIGHT - 16}px`,
+                      height: `${ROW_HEIGHT - 14}px`,
                       transform: `translate3d(0, ${rowIdx * ROW_HEIGHT}px, 0)`,
+                      gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
                     }}
-                    className="grid grid-cols-4 gap-4"
+                    className="grid gap-3 lg:gap-4"
                   >
                     {rowItems.map((m, cIdx) => (
                       <MovieCard
                         key={m.id}
                         movie={m}
+                        cols={cols}
                         rowIndex={rowIdx}
                         colIndex={cIdx}
                         totalItems={filteredMovies.length}
