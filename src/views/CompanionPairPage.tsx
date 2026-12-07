@@ -669,7 +669,12 @@ export const CompanionPairPage: React.FC = () => {
 
         {/* Footer Info */}
         <footer className="border-2 border-gridline bg-obsidian/90 p-4 font-tv-mono text-xs text-muted space-y-1">
-          <div className="text-paper font-bold">DEDICATED VOLT // LG webOS TV SYNC PORTAL</div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-paper font-bold">DEDICATED VOLT // LG webOS TV SYNC PORTAL</span>
+            <a href="/privacy" className="text-volt underline shrink-0">
+              PRIVACY POLICY
+            </a>
+          </div>
           <div>
             • THIS WEB APP IS EXCLUSIVELY FOR PAIRING AND SYNCING PLAYLISTS TO YOUR LG SMART TV.
           </div>

@@ -188,8 +188,17 @@ function createSplashPNG(width = 1920, height = 1080) {
 }
 
 const pubDir = path.resolve(process.cwd(), 'public');
+const storeDir = path.resolve(process.cwd(), 'store-assets');
 fs.mkdirSync(pubDir, { recursive: true });
+fs.mkdirSync(storeDir, { recursive: true });
+
 fs.writeFileSync(path.join(pubDir, 'icon.png'), createIconPNG(80));
 fs.writeFileSync(path.join(pubDir, 'largeIcon.png'), createIconPNG(130));
 fs.writeFileSync(path.join(pubDir, 'splash.png'), createSplashPNG(1920, 1080));
-console.log('Generated public/icon.png (80x80), public/largeIcon.png (130x130), and public/splash.png (1920x1080)');
+
+// LG Seller Lounge Store Listing Assets
+fs.writeFileSync(path.join(storeDir, 'store-icon-512x512.png'), createIconPNG(512));
+fs.writeFileSync(path.join(storeDir, 'launcher-bg-1920x1080.png'), createSplashPNG(1920, 1080));
+console.log(
+  'Generated public/ (80, 130, 1920x1080) and store-assets/ (store-icon-512x512.png, launcher-bg-1920x1080.png)'
+);
