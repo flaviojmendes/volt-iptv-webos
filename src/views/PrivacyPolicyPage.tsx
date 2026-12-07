@@ -42,7 +42,7 @@ export const PrivacyPolicyPage: React.FC = () => {
           <section className="space-y-2">
             <h2 className="font-tv-display text-lg text-volt">3. OPTIONAL TV PLAYLIST SYNC PORTAL</h2>
             <p className="text-muted">
-              To avoid typing long playlist URLs with a TV remote, your TV generates a random, anonymous Device Code (for example, <code className="text-paper">VOLT-8K2P</code>). If you choose to use the Sync Portal at <code className="text-paper">https://volt-iptv-webos.vercel.app</code>, the portal stores only that anonymous Device Code, an optional user-chosen TV label, and the playlist URL, uploaded M3U file, or Xtream Codes configuration you submit so your TV can retrieve it.
+              To avoid typing long playlist URLs with a TV remote, your TV generates a random, anonymous Device Code (for example, <code className="text-paper">VOLT-8K2P</code>). If you choose to use the Sync Portal at <code className="text-paper">https://volt-iptv-webos-5yoo.vercel.app</code>, the portal stores only that anonymous Device Code, an optional user-chosen TV label, and the playlist URL, uploaded M3U file, or Xtream Codes configuration you submit so your TV can retrieve it.
             </p>
             <p className="text-muted">
               You remain in full control of synced data: you can delete individual playlists or press <strong className="text-paper">CLEAR ALL</strong> in the Sync Portal at any time, or generate a brand-new anonymous Device Code on your TV via <strong className="text-paper">RESET TV CODE</strong>.
