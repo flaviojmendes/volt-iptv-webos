@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { isEditableElement, parseRemoteKeyEvent } from './remoteKeys';
+import { playBackTick, playFocusTick, playSelectClick, unlockTvAudio } from '../utils/tvAudio';
 
 export type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 
@@ -288,6 +289,7 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
   // Global TV Remote + Keyboard Handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      unlockTvAudio();
       callbacksRef.current.onAnyActivity?.();
 
       const parsed = parseRemoteKeyEvent(e);
@@ -305,7 +307,9 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
             (e.target as HTMLElement).blur();
           }
           e.preventDefault();
-          moveDirection(parsed.action);
+          if (moveDirection(parsed.action)) {
+            playFocusTick();
+          }
           break;
         }
         case 'OK': {
@@ -315,11 +319,13 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
             const node = curId ? nodesRef.current.get(curId) : null;
             if (node && node.onEnter) {
               e.preventDefault();
+              playSelectClick();
               node.onEnter();
             }
             return;
           }
           e.preventDefault();
+          playSelectClick();
           triggerEnter();
           break;
         }
@@ -330,6 +336,7 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
             return;
           }
           e.preventDefault();
+          playBackTick();
           const curId = focusedIdRef.current;
           const curNode = curId ? nodesRef.current.get(curId) : null;
           callbacksRef.current.onBack?.({

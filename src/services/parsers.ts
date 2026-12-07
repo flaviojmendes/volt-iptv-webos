@@ -318,10 +318,37 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
   return channels;
 }
 
+async function smartFetch(targetUrl: string): Promise<Response> {
+  // On HTTPS web player, browsers block direct http:// fetches (Mixed Content / CORS).
+  // Automatically fall back to our same-origin `/api/proxy` endpoint when running on web.
+  const isHttpsWeb =
+    typeof window !== 'undefined' &&
+    window.location?.protocol === 'https:' &&
+    !(window as unknown as { webOS?: { platform?: { tv?: boolean } } }).webOS?.platform?.tv;
+
+  const isMixedHttp = isHttpsWeb && targetUrl.toLowerCase().startsWith('http://');
+
+  if (!isMixedHttp) {
+    try {
+      const direct = await fetch(targetUrl);
+      if (direct.ok) return direct;
+      if (!isHttpsWeb) return direct;
+    } catch {
+      if (!isHttpsWeb) {
+        throw new Error(
+          'Network/CORS error fetching playlist URL. Ensure the server is reachable or upload the .m3u file via the Sync Portal.'
+        );
+      }
+    }
+  }
+
+  return fetch(`/api/proxy?url=${encodeURIComponent(targetUrl)}`);
+}
+
 async function fetchSingleM3UUrl(targetUrl: string): Promise<Channel[]> {
   let response: Response;
   try {
-    response = await fetch(targetUrl);
+    response = await smartFetch(targetUrl);
   } catch {
     throw new Error(
       'Network/CORS error fetching M3U URL. Ensure the server allows CORS or upload the .m3u file via the Sync Portal.'

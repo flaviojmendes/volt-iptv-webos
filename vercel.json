@@ -5,6 +5,14 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/watch",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/watch/:path*",
+      "destination": "/index.html"
+    },
+    {
       "source": "/pair",
       "destination": "/index.html"
     },

@@ -60,6 +60,7 @@ import {
 } from './components/Overlays';
 import { VideoPlayerHandle } from './components/VideoPlayer';
 import { OnboardingView } from './views/OnboardingView';
+import { WelcomeOnboarding } from './views/WelcomeOnboarding';
 import { LiveTVView } from './views/LiveTVView';
 import { MoviesView } from './views/MoviesView';
 import { SeriesView } from './views/SeriesView';
@@ -85,6 +86,7 @@ interface AppShellProps {
   osdVisible: boolean;
   audioModalOpen: boolean;
   exitModalOpen: boolean;
+  showWizard: boolean;
   playlists: PlaylistMeta[];
   activePlaylist: PlaylistMeta | null;
   channels: Channel[];
@@ -111,13 +113,15 @@ interface AppShellProps {
   onSelectView: (view: AppView) => void;
   onSelectSeriesShow: (show: SeriesShow | null) => void;
   onOpenSeriesShowFromSearch: (show: SeriesShow) => void;
-  onLoadDemo: () => void;
+  onLoadDemo: () => Promise<boolean>;
   onLoadStressTest: () => void;
-  onImportM3UUrl: (url: string, name?: string) => void;
-  onImportM3UText: (text: string, name?: string) => void;
-  onImportXtream: (creds: XtreamCredentials) => void;
+  onImportM3UUrl: (url: string, name?: string) => Promise<boolean>;
+  onImportM3UText: (text: string, name?: string) => Promise<boolean>;
+  onImportXtream: (creds: XtreamCredentials) => Promise<boolean>;
   onSelectPlaylist: (id: string) => void;
   onDeletePlaylist: (id: string) => void;
+  onOpenWizard: () => void;
+  onCompleteWizard: () => void;
   onTuneChannel: (channel: Channel, goFullscreen: boolean) => void;
   onToggleFavorite: (channel: Channel | null) => void;
   onCycleAspectRatio: () => void;
@@ -190,6 +194,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 onImportXtream={props.onImportXtream}
                 onSelectPlaylist={props.onSelectPlaylist}
                 onDeletePlaylist={props.onDeletePlaylist}
+                onOpenSetupGuide={props.onOpenWizard}
               />
             )}
 
@@ -310,6 +315,23 @@ const AppShell: React.FC<AppShellProps> = (props) => {
         onConfirmExit={props.onConfirmExit}
       />
 
+      {props.showWizard && !props.isFullscreen && (
+        <WelcomeOnboarding
+          loading={props.loadingPlaylist}
+          errorMsg={props.playlistError}
+          liveCount={props.liveChannels.length}
+          movieCount={props.movieChannels.length}
+          seriesShowCount={props.seriesShows.length}
+          activePlaylistName={props.activePlaylist?.name || null}
+          hasExistingPlaylist={props.channels.length > 0}
+          onLoadDemo={props.onLoadDemo}
+          onImportM3UUrl={props.onImportM3UUrl}
+          onImportM3UText={props.onImportM3UText}
+          onImportXtream={props.onImportXtream}
+          onComplete={props.onCompleteWizard}
+        />
+      )}
+
       <BrutalToast message={props.toastMsg} />
     </div>
   );
@@ -332,6 +354,7 @@ export const App: React.FC = () => {
   const [osdVisible, setOsdVisible] = useState<boolean>(true);
   const [audioModalOpen, setAudioModalOpen] = useState<boolean>(false);
   const [exitModalOpen, setExitModalOpen] = useState<boolean>(false);
+  const [showWizard, setShowWizard] = useState<boolean>(false);
 
   const [loadingPlaylist, setLoadingPlaylist] = useState<boolean>(false);
   const [playlistError, setPlaylistError] = useState<string | null>(null);
@@ -556,7 +579,70 @@ export const App: React.FC = () => {
           return;
         }
       }
-      setActiveView('onboarding');
+      // First-run with no local playlist: check if a TV code was passed via /watch?code=..., otherwise open first-in-class Welcome Onboarding
+      const isWebWatchWithCode =
+        typeof window !== 'undefined' &&
+        window.location.pathname.startsWith('/watch') &&
+        new URLSearchParams(window.location.search).has('code');
+
+      if (isWebWatchWithCode) {
+        try {
+          const code = getOrCreateTvDeviceCode();
+          const baseUrl = getCompanionBaseUrl();
+          const res = await fetch(`${baseUrl}/api/tv?code=${encodeURIComponent(code)}&role=web`, {
+            cache: 'no-store',
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const newest = data?.device?.playlists?.[0];
+            if (mounted && newest) {
+              if (data.device?.revision) setLastSyncedRevision(data.device.revision);
+              let list: Channel[] = [];
+              if (newest.type === 'm3u_url' && newest.url) {
+                list = await fetchM3UPlaylist(newest.url);
+              } else if (newest.type === 'm3u_text' && newest.text) {
+                list = parseM3U(newest.text, 'raw');
+              } else if (
+                newest.type === 'xtream' &&
+                newest.serverUrl &&
+                newest.username &&
+                newest.password
+              ) {
+                list = await fetchXtreamPlaylist({
+                  serverUrl: newest.serverUrl,
+                  username: newest.username,
+                  password: newest.password,
+                  playlistName: newest.name,
+                });
+              }
+              if (mounted && list.length > 0) {
+                const liveOnly = list.filter((c) => c.kind === 'live');
+                const nextEpg = generateEpgForChannels(liveOnly, 200);
+                const meta: PlaylistMeta = {
+                  id: `sync-${Date.now()}`,
+                  name: newest.name || `Synced (${code})`,
+                  sourceType: newest.type,
+                  url: newest.url ? upgradeToHlsOutputIfApplicable(newest.url) : undefined,
+                  xtreamServer: newest.serverUrl,
+                  xtreamUsername: newest.username,
+                  xtreamPassword: newest.password,
+                  channelCount: list.length,
+                  updatedAt: Date.now(),
+                };
+                await activatePlaylistData(meta, list, nextEpg);
+                return;
+              }
+            }
+          }
+        } catch {
+          // Fall through to Welcome Onboarding
+        }
+      }
+
+      if (mounted) {
+        setActiveView('onboarding');
+        setShowWizard(true);
+      }
     })();
     return () => {
       mounted = false;
@@ -584,7 +670,7 @@ export const App: React.FC = () => {
     };
   }, [isFullscreen, pokeOsd]);
 
-  const handleLoadDemo = useCallback(async () => {
+  const handleLoadDemo = useCallback(async (): Promise<boolean> => {
     setLoadingPlaylist(true);
     setPlaylistError(null);
     try {
@@ -597,8 +683,10 @@ export const App: React.FC = () => {
         updatedAt: Date.now(),
       };
       await activatePlaylistData(meta, DEMO_CHANNELS, epg);
+      return true;
     } catch (err: any) {
       setPlaylistError(err?.message || 'Failed to load demo streams');
+      return false;
     } finally {
       setLoadingPlaylist(false);
     }
@@ -626,7 +714,7 @@ export const App: React.FC = () => {
   }, [activatePlaylistData]);
 
   const handleImportM3UUrl = useCallback(
-    async (url: string, name?: string) => {
+    async (url: string, name?: string): Promise<boolean> => {
       setLoadingPlaylist(true);
       setPlaylistError(null);
       try {
@@ -643,8 +731,10 @@ export const App: React.FC = () => {
         };
         localStorage.setItem('volt_parser_ver', 'v4');
         await activatePlaylistData(meta, list, epg);
+        return true;
       } catch (err: any) {
         setPlaylistError(err?.message || 'Failed to fetch M3U URL');
+        return false;
       } finally {
         setLoadingPlaylist(false);
       }
@@ -653,7 +743,7 @@ export const App: React.FC = () => {
   );
 
   const handleImportM3UText = useCallback(
-    async (text: string, name?: string) => {
+    async (text: string, name?: string): Promise<boolean> => {
       setLoadingPlaylist(true);
       setPlaylistError(null);
       try {
@@ -672,8 +762,10 @@ export const App: React.FC = () => {
         };
         localStorage.setItem('volt_parser_ver', 'v4');
         await activatePlaylistData(meta, list, epg);
+        return true;
       } catch (err: any) {
         setPlaylistError(err?.message || 'Failed to parse M3U text');
+        return false;
       } finally {
         setLoadingPlaylist(false);
       }
@@ -682,7 +774,7 @@ export const App: React.FC = () => {
   );
 
   const handleImportXtream = useCallback(
-    async (creds: XtreamCredentials) => {
+    async (creds: XtreamCredentials): Promise<boolean> => {
       setLoadingPlaylist(true);
       setPlaylistError(null);
       try {
@@ -701,8 +793,10 @@ export const App: React.FC = () => {
         };
         localStorage.setItem('volt_parser_ver', 'v4');
         await activatePlaylistData(meta, list, epg);
+        return true;
       } catch (err: any) {
         setPlaylistError(err?.message || 'Xtream login failed');
+        return false;
       } finally {
         setLoadingPlaylist(false);
       }
@@ -877,6 +971,14 @@ export const App: React.FC = () => {
         setExitModalOpen(false);
         return;
       }
+      if (showWizard) {
+        if (channels.length > 0) {
+          setShowWizard(false);
+        } else {
+          setExitModalOpen(true);
+        }
+        return;
+      }
       if (audioModalOpen) {
         setAudioModalOpen(false);
         return;
@@ -895,7 +997,7 @@ export const App: React.FC = () => {
       }
       setExitModalOpen(true);
     },
-    [exitModalOpen, audioModalOpen, isFullscreen, activeView, selectedSeriesShow]
+    [exitModalOpen, showWizard, channels.length, audioModalOpen, isFullscreen, activeView, selectedSeriesShow]
   );
 
   const handleConfirmExit = useCallback(() => {
@@ -912,6 +1014,8 @@ export const App: React.FC = () => {
     ? 'exit-modal'
     : audioModalOpen
     ? 'audio-modal'
+    : showWizard
+    ? 'onboarding-wizard'
     : isFullscreen
     ? 'fullscreen'
     : 'root';
@@ -959,6 +1063,7 @@ export const App: React.FC = () => {
         osdVisible={osdVisible}
         audioModalOpen={audioModalOpen}
         exitModalOpen={exitModalOpen}
+        showWizard={showWizard}
         playlists={playlists}
         activePlaylist={activePlaylist}
         channels={channels}
@@ -992,6 +1097,11 @@ export const App: React.FC = () => {
         onImportXtream={handleImportXtream}
         onSelectPlaylist={handleSelectPlaylist}
         onDeletePlaylist={handleDeletePlaylist}
+        onOpenWizard={() => setShowWizard(true)}
+        onCompleteWizard={() => {
+          setShowWizard(false);
+          if (channels.length > 0) setActiveView('live');
+        }}
         onTuneChannel={handleTuneChannel}
         onToggleFavorite={handleToggleFavorite}
         onCycleAspectRatio={handleCycleAspectRatio}

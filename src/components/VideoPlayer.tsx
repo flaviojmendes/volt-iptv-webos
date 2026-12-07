@@ -61,6 +61,8 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
     const retryTimerRef = useRef<number | null>(null);
     const stallTimerRef = useRef<number | null>(null);
     const retryCountRef = useRef<number>(0);
+    const userExplicitlyMutedRef = useRef<boolean>(muted);
+    const autoMutedByPolicyRef = useRef<boolean>(false);
 
     const [status, setStatus] = useState<PlaybackStatus>('idle');
     const [retryAttempt, setRetryAttempt] = useState<number>(0);
@@ -229,14 +231,18 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
     );
 
     const attemptAutoPlay = useCallback(async (video: HTMLVideoElement, wantMuted: boolean) => {
-      video.muted = wantMuted;
+      video.volume = 1.0;
+      const shouldStartMuted = wantMuted || userExplicitlyMutedRef.current;
+      video.muted = shouldStartMuted;
+      autoMutedByPolicyRef.current = false;
       try {
         await video.play();
         setIsMutedLocal(video.muted);
       } catch {
-        // Browsers & webOS sometimes enforce muted autoplay until user interaction
+        // Browsers & webOS sometimes enforce muted autoplay until the first remote keypress
         try {
           video.muted = true;
+          autoMutedByPolicyRef.current = !shouldStartMuted;
           setIsMutedLocal(true);
           await video.play();
         } catch {
@@ -245,10 +251,36 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       }
     }, []);
 
+    // Automatically restore full TV audio on the first remote keypress / click if autoplay policy forced mute
     useEffect(() => {
+      const handleUserGestureUnmute = () => {
+        const video = videoRef.current;
+        if (!video) return;
+        if (autoMutedByPolicyRef.current && !userExplicitlyMutedRef.current) {
+          autoMutedByPolicyRef.current = false;
+          video.muted = false;
+          video.volume = 1.0;
+          setIsMutedLocal(false);
+          if (video.paused && video.readyState >= 2) {
+            video.play().catch(() => {});
+          }
+        }
+      };
+
+      window.addEventListener('keydown', handleUserGestureUnmute, { capture: true, passive: true });
+      window.addEventListener('pointerdown', handleUserGestureUnmute, { capture: true, passive: true });
+      return () => {
+        window.removeEventListener('keydown', handleUserGestureUnmute, { capture: true });
+        window.removeEventListener('pointerdown', handleUserGestureUnmute, { capture: true });
+      };
+    }, []);
+
+    useEffect(() => {
+      userExplicitlyMutedRef.current = muted;
       setIsMutedLocal(muted);
       if (videoRef.current) {
         videoRef.current.muted = muted;
+        if (!muted) videoRef.current.volume = 1.0;
       }
     }, [muted]);
 
@@ -392,7 +424,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
           if (cancelled) return;
           emitTelemetry(channel, hls, video);
           emitTracks(hls, video);
-          attemptAutoPlay(video, isMutedLocal);
+          attemptAutoPlay(video, userExplicitlyMutedRef.current);
         });
 
         hls.on(Hls.Events.LEVEL_SWITCHED, () => {
@@ -422,7 +454,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
             destroyHls();
             video.src = activeStreamUrl;
             video.load();
-            attemptAutoPlay(video, isMutedLocal);
+            attemptAutoPlay(video, userExplicitlyMutedRef.current);
             return;
           }
 
@@ -440,7 +472,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         // Native HTML5 <video> hardware pipeline (LG webOS Starfish HLS/MPEG-TS/MP4, zero CORS)
         video.src = activeStreamUrl;
         video.load();
-        attemptAutoPlay(video, isMutedLocal);
+        attemptAutoPlay(video, userExplicitlyMutedRef.current);
       }
 
       return () => {
@@ -517,9 +549,13 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       toggleMute: () => {
         const video = videoRef.current;
         if (!video) return false;
-        video.muted = !video.muted;
-        setIsMutedLocal(video.muted);
-        return video.muted;
+        const nextMuted = !video.muted;
+        userExplicitlyMutedRef.current = nextMuted;
+        autoMutedByPolicyRef.current = false;
+        video.muted = nextMuted;
+        if (!nextMuted) video.volume = 1.0;
+        setIsMutedLocal(nextMuted);
+        return nextMuted;
       },
     }));
 

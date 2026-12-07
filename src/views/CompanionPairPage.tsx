@@ -294,28 +294,48 @@ export const CompanionPairPage: React.FC = () => {
     <div className="min-h-screen w-full overflow-y-auto brutal-grid-bg text-paper p-4 sm:p-6 md:p-10 select-text">
       <div className="max-w-2xl mx-auto space-y-5 pb-14">
         {/* Brand Header */}
-        <header className="brutal-panel p-5">
+        <header className="brutal-panel p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-block bg-volt text-ink border-2 border-paper px-3 py-0.5 font-tv-display text-lg">
-              VOLT//TV SYNC
-            </div>
-            {storageMode && (
-              <span
-                className={`font-tv-mono text-xs font-extrabold px-2.5 py-1 border-2 ${
-                  storageMode === 'redis'
-                    ? 'bg-obsidian border-volt text-volt'
-                    : 'bg-obsidian border-cyan text-cyan'
-                }`}
-              >
-                {storageMode === 'redis' ? '● DB: UPSTASH REDIS' : '● RELAY: VERCEL CACHE'}
+            <div className="flex items-center space-x-2.5">
+              <span className="w-2.5 h-2.5 bg-volt inline-block" />
+              <span className="font-tv-display text-lg font-bold tracking-tight text-paper">
+                VOLT // TV SYNC
               </span>
-            )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {storageMode && (
+                <span
+                  className={`font-tv-mono text-[11px] px-2.5 py-1 border ${
+                    storageMode === 'redis'
+                      ? 'bg-[#09090B] border-volt/50 text-volt'
+                      : 'bg-[#09090B] border-[#2C2C35] text-muted'
+                  }`}
+                >
+                  {storageMode === 'redis' ? '● Redis Connected' : '● Cache Relay'}
+                </span>
+              )}
+              <a
+                href={activeCode ? `/watch?code=${encodeURIComponent(activeCode)}` : '/watch'}
+                className="bg-volt text-ink px-4 py-1.5 font-tv-display text-xs sm:text-sm font-semibold hover:bg-paper transition-colors inline-flex items-center"
+              >
+                ▶ Open Web Player
+              </a>
+            </div>
           </div>
-          <h1 className="font-tv-display text-2xl sm:text-4xl text-paper mt-3 leading-none">
-            LG TV PLAYLIST SYNC PORTAL
+
+          <h1 className="font-tv-display text-2xl sm:text-3xl text-paper mt-4 leading-tight">
+            LG TV Playlist Sync Portal
           </h1>
-          <p className="font-tv-mono text-xs sm:text-sm text-muted mt-2">
-            SAVE YOUR LG SMART TV BY ITS DEVICE CODE AND PUSH M3U LINKS, .M3U FILES, OR XTREAM CREDENTIALS WITHOUT TYPING ON YOUR TV REMOTE.
+          <p className="text-xs sm:text-sm text-muted mt-1.5 leading-relaxed">
+            Pair your LG Smart TV by its Device Code to push M3U links, .m3u files, or Xtream credentials without typing on your remote — or{' '}
+            <a
+              href={activeCode ? `/watch?code=${encodeURIComponent(activeCode)}` : '/watch'}
+              className="text-volt underline underline-offset-4 hover:text-paper"
+            >
+              watch directly in the Web Player
+            </a>
+            .
           </p>
         </header>
 

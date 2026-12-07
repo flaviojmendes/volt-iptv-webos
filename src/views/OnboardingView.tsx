@@ -11,6 +11,7 @@ import {
   setLastSyncedRevision,
 } from '../config/companion';
 import { SAMPLE_M3U_TEXT } from '../data/demoStreams';
+import { isUiSoundsEnabled, setUiSoundsEnabled } from '../utils/tvAudio';
 
 interface OnboardingViewProps {
   playlists: PlaylistMeta[];
@@ -24,6 +25,7 @@ interface OnboardingViewProps {
   onImportXtream: (creds: XtreamCredentials) => void;
   onSelectPlaylist: (id: string) => void;
   onDeletePlaylist: (id: string) => void;
+  onOpenSetupGuide?: () => void;
 }
 
 type InputTab = 'm3u' | 'xtream' | 'paste';
@@ -83,8 +85,10 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   onImportXtream,
   onSelectPlaylist,
   onDeletePlaylist,
+  onOpenSetupGuide,
 }) => {
   const [tab, setTab] = useState<InputTab>('m3u');
+  const [uiAudioOn, setUiAudioOn] = useState<boolean>(() => isUiSoundsEnabled());
   const [m3uName, setM3uName] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
   const [m3uRaw, setM3uRaw] = useState(SAMPLE_M3U_TEXT);
@@ -208,7 +212,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             </h1>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <BrutalButton
               focusId="onboard-demo-btn"
               variant="volt"
@@ -218,12 +222,34 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             >
               ▶ Demo Streams
             </BrutalButton>
+            {onOpenSetupGuide && (
+              <BrutalButton
+                focusId="onboard-guide-btn"
+                variant="default"
+                onPress={onOpenSetupGuide}
+                className="px-3.5 py-2 text-xs md:text-sm"
+              >
+                Setup Guide
+              </BrutalButton>
+            )}
+            <BrutalButton
+              focusId="onboard-audio-toggle"
+              variant="dark"
+              onPress={() => {
+                const next = !uiAudioOn;
+                setUiAudioOn(next);
+                setUiSoundsEnabled(next);
+              }}
+              className="px-3.5 py-2 text-xs md:text-sm"
+            >
+              UI Audio · {uiAudioOn ? 'On' : 'Off'}
+            </BrutalButton>
             <BrutalButton
               focusId="onboard-stress-btn"
               variant="dark"
               disabled={loading}
               onPress={onLoadStressTest}
-              className="px-3.5 py-2 text-xs md:text-sm"
+              className="px-3 py-2 text-xs md:text-sm"
             >
               12K Test
             </BrutalButton>
