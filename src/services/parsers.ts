@@ -40,35 +40,14 @@ function detectContentKind(group: string, url: string, name: string): ContentKin
 }
 
 /**
- * Flexible, case-insensitive M3U attribute extractor.
- * Supports double-quoted (`group-title="Sports"`), single-quoted (`group-title='Sports'`),
- * optional whitespace around `=`, and unquoted values (`group-title=Sports`).
- */
-function extractAttr(line: string, attrNames: string[]): string | undefined {
-  // Only inspect the metadata portion before the trailing channel title comma (outside quotes)
-  const metaPortion = getExtinfMetaPortion(line);
-
-  for (let i = 0; i < attrNames.length; i++) {
-    const escaped = attrNames[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // Match attr="value" or attr='value' or attr=value
-    const re = new RegExp(`(?:^|[\\s,])${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s,]+))`, 'i');
-    const match = metaPortion.match(re);
-    if (match) {
-      const val = (match[1] ?? match[2] ?? match[3] ?? '').trim();
-      if (val) return val;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Splits an #EXTINF line into [metaBeforeTitle, channelTitle] while respecting quotes
- * so commas inside group-title="News, Live" never truncate attributes or break titles.
+ * Splits an #EXTINF line into [metaBeforeTitle, channelTitle] while respecting quotes.
+ * Uses the FIRST unquoted comma after #EXTINF:<duration> per M3U spec, with fallback
+ * to lastIndexOf(',') if quotes are unbalanced in malformed provider lines.
  */
 function splitExtinf(line: string): [string, string] {
   let inDouble = false;
   let inSingle = false;
-  let splitIdx = -1;
+  let firstUnquotedComma = -1;
 
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
@@ -77,29 +56,62 @@ function splitExtinf(line: string): [string, string] {
     } else if (ch === "'" && !inDouble) {
       inSingle = !inSingle;
     } else if (ch === ',' && !inDouble && !inSingle) {
-      splitIdx = i;
+      firstUnquotedComma = i;
+      break;
     }
   }
 
-  if (splitIdx === -1) {
-    return [line, ''];
+  if (firstUnquotedComma !== -1) {
+    return [line.slice(0, firstUnquotedComma), line.slice(firstUnquotedComma + 1).trim()];
   }
-  return [line.slice(0, splitIdx), line.slice(splitIdx + 1).trim()];
+
+  const fallbackComma = line.lastIndexOf(',');
+  if (fallbackComma !== -1) {
+    return [line.slice(0, fallbackComma), line.slice(fallbackComma + 1).trim()];
+  }
+
+  return [line, ''];
 }
 
-function getExtinfMetaPortion(line: string): string {
-  return splitExtinf(line)[0];
+/**
+ * Ultra-tolerant, case-insensitive M3U attribute extractor.
+ * Handles:
+ * - double quotes (`group-title="Sports"`)
+ * - single quotes (`group-title='Sports'`)
+ * - missing spaces between attributes (`tvg-logo="x"group-title="Sports"`)
+ * - spaces around `=` (`group-title = "Sports"`)
+ * - unquoted values (`group-title=Sports`)
+ * - underscore variants (`group_title`, `tvg_group`)
+ */
+function extractAttr(line: string, attrNames: string[]): string | undefined {
+  const [metaPortion] = splitExtinf(line);
+  const sources = [metaPortion, line];
+
+  for (let s = 0; s < sources.length; s++) {
+    const src = sources[s];
+    for (let i = 0; i < attrNames.length; i++) {
+      const escaped = attrNames[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(
+        `(?:^|[\\s,"';])${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s,"']+))`,
+        'i'
+      );
+      const match = src.match(re);
+      if (match) {
+        const val = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+        if (val) return val;
+      }
+    }
+  }
+  return undefined;
 }
 
 function normalizeGroupName(raw: string | undefined): string {
   if (!raw) return 'General';
-  // Collapse whitespace, strip wrapping quotes, preserve readable casing
   const cleaned = raw
     .replace(/^["']+|["']+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return 'General';
-  // If provider uses semicolon-separated sub-groups (e.g. "Sports;Football"), take primary clean label
   if (cleaned.includes(';')) {
     const primary = cleaned.split(';').map((s) => s.trim()).filter(Boolean)[0];
     if (primary) return primary;
@@ -108,13 +120,32 @@ function normalizeGroupName(raw: string | undefined): string {
 }
 
 /**
+ * Fallback group inference ONLY when an M3U entry has no group-title and no #EXTGRP.
+ * Recognizes common IPTV title prefixes such as:
+ * - `[BR] Globo HD` -> `BR`
+ * - `ESPORTES | ESPN HD` -> `ESPORTES`
+ * - `BR: Band HD` -> `BR`
+ */
+function inferGroupFromName(name: string): string | undefined {
+  const bracketMatch = name.match(/^\[([^\]]{2,28})\]\s+\S/);
+  if (bracketMatch) return bracketMatch[1].trim();
+
+  const pipeMatch = name.match(/^([^|]{2,28})\s*\|\s+\S/);
+  if (pipeMatch) return pipeMatch[1].trim();
+
+  const colonMatch = name.match(/^([A-Za-zÀ-ÿ0-9 &/-]{2,20}):\s+\S/);
+  if (colonMatch) return colonMatch[1].trim();
+
+  return undefined;
+}
+
+/**
  * High-speed single-pass M3U / M3U8 parser.
  * Supports:
- * - #EXTINF attributes: group-title, tvg-group, group, category (case-insensitive, single/double/unquoted)
- * - Standalone #EXTGRP:<Group Name> directives between #EXTINF and stream URL
- * - Quotes containing commas inside #EXTINF metadata
- * - UTF-8 BOM stripping
- * Optimized for low-RAM LG webOS TVs: handles 15,000+ entries smoothly.
+ * - #EXTINF attributes: group-title, group_title, tvg-group, tvg_group, group, group-name, category
+ * - Standalone #EXTGRP:<Group Name> lines BEFORE or AFTER #EXTINF
+ * - Missing spaces between attributes, single/double/unquoted values, UTF-8 BOM
+ * - Prefix-based fallback grouping when playlist omits group metadata entirely
  */
 export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
   const cleanText = rawText.replace(/^\uFEFF/, '');
@@ -138,19 +169,27 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
 
     if (/^#EXTINF:/i.test(line)) {
       const [, rawTitle] = splitExtinf(line);
-      const tvgId = extractAttr(line, ['tvg-id', 'channel-id']);
-      const tvgName = extractAttr(line, ['tvg-name']);
-      const logo = extractAttr(line, ['tvg-logo', 'logo']);
-      const rawGroup = extractAttr(line, ['group-title', 'tvg-group', 'group', 'category']);
+      const tvgId = extractAttr(line, ['tvg-id', 'tvg_id', 'channel-id']);
+      const tvgName = extractAttr(line, ['tvg-name', 'tvg_name']);
+      const logo = extractAttr(line, ['tvg-logo', 'tvg_logo', 'logo']);
+      const rawGroup = extractAttr(line, [
+        'group-title',
+        'group_title',
+        'tvg-group',
+        'tvg_group',
+        'group-name',
+        'group',
+        'category',
+      ]);
 
+      // Keep any #EXTGRP that appeared right BEFORE #EXTINF if this line lacks its own group attribute
       pendingMeta = {
         name: rawTitle || tvgName || `Channel ${seq}`,
         logo: logo || undefined,
-        group: rawGroup ? normalizeGroupName(rawGroup) : undefined,
+        group: rawGroup ? normalizeGroupName(rawGroup) : pendingExtGrp,
         tvgId: tvgId || undefined,
         tvgName: tvgName || undefined,
       };
-      pendingExtGrp = undefined;
       continue;
     }
 
@@ -170,10 +209,12 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
     }
 
     if (/^(?:https?|rtmp|rtsp):\/\//i.test(line) || line.startsWith('/')) {
-      const resolvedGroup = normalizeGroupName(pendingMeta?.group || pendingExtGrp);
       const meta = pendingMeta || {
         name: `Stream ${seq}`,
       };
+      const resolvedGroup = normalizeGroupName(
+        meta.group || pendingExtGrp || inferGroupFromName(meta.name)
+      );
       const format = detectStreamFormat(line);
       const kind = detectContentKind(resolvedGroup, line, meta.name);
       const id = `${playlistPrefix}-${seq}-${(meta.tvgId || meta.name).replace(/[^a-z0-9]/gi, '').slice(0, 16)}`;
@@ -304,7 +345,7 @@ export async function fetchXtreamPlaylist(creds: XtreamCredentials): Promise<Cha
 
   for (const item of liveRaw) {
     const catKey = resolveCategoryId(item);
-    const group = liveCatMap.get(catKey) || 'Live TV';
+    const group = liveCatMap.get(catKey) || inferGroupFromName(item.name || '') || 'Live TV';
     const streamUrl = `${base}/live/${encodeURIComponent(creds.username.trim())}/${encodeURIComponent(
       creds.password.trim()
     )}/${item.stream_id}.m3u8`;

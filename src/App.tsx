@@ -30,6 +30,7 @@ import {
   generateStressTestChannels,
 } from './data/demoStreams';
 import { fetchM3UPlaylist, fetchXtreamPlaylist, parseM3U } from './services/parsers';
+import { getCompanionBaseUrl, getOrCreateTvDeviceCode, setLastSyncedRevision } from './config/companion';
 import { SpatialNavigationProvider, useSpatialNavigation } from './navigation/SpatialNavigation';
 import {
   AudioSubtitleModal,
@@ -364,6 +365,81 @@ export const App: React.FC = () => {
             chList.find((c) => c.id === settings.lastChannelId) || chList[0];
           setActiveChannel(restored);
           setActiveView('live');
+
+          // One-time automatic re-parse upgrade if cached playlist was parsed before v2 group parser
+          const allGeneral =
+            chList.length > 0 &&
+            chList.every((c) => !c.group || c.group.trim().toLowerCase() === 'general');
+          const parserVer = localStorage.getItem('volt_parser_ver');
+
+          if (allGeneral && parserVer !== 'v2') {
+            localStorage.setItem('volt_parser_ver', 'v2');
+            const activeMeta = saved.find((p) => p.id === targetId);
+            (async () => {
+              try {
+                let reparsed: Channel[] | null = null;
+                if (activeMeta?.sourceType === 'm3u_url' && activeMeta.url) {
+                  reparsed = await fetchM3UPlaylist(activeMeta.url);
+                } else if (
+                  activeMeta?.sourceType === 'xtream' &&
+                  activeMeta.xtreamServer &&
+                  activeMeta.xtreamUsername &&
+                  activeMeta.xtreamPassword
+                ) {
+                  reparsed = await fetchXtreamPlaylist({
+                    serverUrl: activeMeta.xtreamServer,
+                    username: activeMeta.xtreamUsername,
+                    password: activeMeta.xtreamPassword,
+                    playlistName: activeMeta.name,
+                  });
+                } else {
+                  // Fallback: check TV Sync Portal (covers uploaded .m3u files stored in Redis)
+                  const code = getOrCreateTvDeviceCode();
+                  const baseUrl = getCompanionBaseUrl();
+                  const res = await fetch(`${baseUrl}/api/tv?code=${encodeURIComponent(code)}&role=tv`, {
+                    cache: 'no-store',
+                  });
+                  if (res.ok) {
+                    const data = await res.json();
+                    const newest = data?.device?.playlists?.[0];
+                    if (newest) {
+                      if (data.device?.revision) setLastSyncedRevision(data.device.revision);
+                      if (newest.type === 'm3u_url' && newest.url) {
+                        reparsed = await fetchM3UPlaylist(newest.url);
+                      } else if (newest.type === 'm3u_text' && newest.text) {
+                        reparsed = parseM3U(newest.text, 'raw');
+                      } else if (newest.type === 'xtream' && newest.serverUrl && newest.username && newest.password) {
+                        reparsed = await fetchXtreamPlaylist({
+                          serverUrl: newest.serverUrl,
+                          username: newest.username,
+                          password: newest.password,
+                          playlistName: newest.name,
+                        });
+                      }
+                    }
+                  }
+                }
+
+                if (mounted && reparsed && reparsed.length > 0 && activeMeta) {
+                  const nextEpg = generateEpgForChannels(reparsed, 200);
+                  const updatedMeta: PlaylistMeta = {
+                    ...activeMeta,
+                    channelCount: reparsed.length,
+                    updatedAt: Date.now(),
+                  };
+                  await savePlaylistBundle(updatedMeta, reparsed, nextEpg);
+                  if (!mounted) return;
+                  setChannels(reparsed);
+                  setEpgMap(nextEpg);
+                  setActiveChannel(reparsed[0]);
+                  const distinctGroups = new Set(reparsed.map((c) => c.group)).size;
+                  showToast(`Updated ${distinctGroups} groups (${reparsed.length.toLocaleString()} ch)`);
+                }
+              } catch {
+                // Non-fatal; user can also reload manually in Playlists
+              }
+            })();
+          }
           return;
         }
       }
