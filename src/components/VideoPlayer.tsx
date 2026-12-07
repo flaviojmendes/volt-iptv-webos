@@ -27,7 +27,21 @@ interface VideoPlayerProps {
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2200;
-const STALL_TIMEOUT_MS = 14000;
+const STALL_TIMEOUT_MS = 18000;
+
+/**
+ * LG webOS TVs run packaged apps from `file://` (origin: null) with a native
+ * hardware Starfish media pipeline inside `<video>` that plays HLS (.m3u8),
+ * MPEG-TS (.ts / extensionless IPTV URLs), and MP4/MKV directly WITHOUT CORS.
+ * Using hls.js XHR first on webOS triggers CORS errors on 95% of IPTV servers.
+ */
+function isWebOSTVRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.location?.protocol === 'file:') return true;
+  if ((window as any).webOS?.platform?.tv) return true;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  return /Web0S|webOS|SmartTV|NetCast/i.test(ua);
+}
 
 export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>(
   (
@@ -158,6 +172,19 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         }
       }
 
+      if (audioTracks.length === 0 && video && (video as any).audioTracks && (video as any).audioTracks.length > 0) {
+        const nativeAudio = (video as any).audioTracks;
+        for (let i = 0; i < nativeAudio.length; i++) {
+          const t = nativeAudio[i];
+          audioTracks.push({
+            id: i,
+            label: (t.label || t.language || `Audio ${i + 1}`).toUpperCase(),
+            lang: t.language,
+            active: Boolean(t.enabled),
+          });
+        }
+      }
+
       if (audioTracks.length === 0) {
         audioTracks.push({ id: 0, label: 'DEFAULT STEREO (AAC)', lang: 'en', active: true });
       }
@@ -283,22 +310,53 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         }
       };
 
+      const onLoadedMetadata = () => {
+        if (cancelled) return;
+        emitTelemetry(channel, hlsRef.current, video);
+        emitTracks(hlsRef.current, video);
+      };
+
       const onVideoError = () => {
         if (cancelled) return;
         // Let hls.js handle its own fatal errors if active
         if (hlsRef.current) return;
-        scheduleRecovery('MEDIA DECODE OR CORS FAILURE');
+        const code = video.error?.code;
+        const detail =
+          code === 2
+            ? 'NETWORK STREAM ERROR'
+            : code === 3
+            ? 'MEDIA DECODE ERROR'
+            : code === 4
+            ? 'STREAM FORMAT NOT SUPPORTED OR OFFLINE'
+            : 'PLAYBACK ERROR';
+        scheduleRecovery(detail);
       };
 
+      video.addEventListener('loadedmetadata', onLoadedMetadata);
       video.addEventListener('playing', onPlaying);
       video.addEventListener('pause', onPause);
       video.addEventListener('ended', onEnded);
       video.addEventListener('waiting', onWaiting);
       video.addEventListener('error', onVideoError);
 
+      const webosNativeFirst = isWebOSTVRuntime();
+      const canPlayNativeHls = Boolean(
+        video.canPlayType('application/vnd.apple.mpegurl') ||
+          video.canPlayType('application/x-mpegURL')
+      );
+      const isHlsUrl =
+        channel.format === 'hls' ||
+        channel.url.toLowerCase().includes('.m3u8') ||
+        channel.url.toLowerCase().includes('/hls/');
+
+      // On LG webOS TV (and Safari), ALWAYS prefer native hardware <video> first
+      // to bypass browser XHR CORS restrictions and decode HLS/MPEG-TS/MP4 in hardware.
+      // Only use hls.js on desktop MSE browsers (Chrome/Firefox) for HLS manifests,
+      // or as a secondary fallback on retry #2 if native playback couldn't parse an HLS stream.
       const useHlsJs =
-        (channel.format === 'hls' || channel.format === 'ts' || channel.url.includes('.m3u8')) &&
-        Hls.isSupported();
+        isHlsUrl &&
+        Hls.isSupported() &&
+        (!webosNativeFirst ? !canPlayNativeHls : retryCountRef.current === 2);
 
       if (useHlsJs) {
         const hls = new Hls({
@@ -342,6 +400,15 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
             return;
           }
 
+          // If hls.js hit a CORS/network failure on a device that can play natively, fall back to native <video>
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && (webosNativeFirst || canPlayNativeHls)) {
+            destroyHls();
+            video.src = channel.url;
+            video.load();
+            attemptAutoPlay(video, isMutedLocal);
+            return;
+          }
+
           const errLabel =
             data.type === Hls.ErrorTypes.NETWORK_ERROR
               ? `NETWORK / CORS ERROR (${data.details})`
@@ -353,7 +420,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         hls.loadSource(channel.url);
         hls.attachMedia(video);
       } else {
-        // Native HTML5 <video> fallback (webOS native AVPlay HLS, Safari HLS, direct MP4/TS)
+        // Native HTML5 <video> hardware pipeline (LG webOS Starfish HLS/MPEG-TS/MP4, zero CORS)
         video.src = channel.url;
         video.load();
         attemptAutoPlay(video, isMutedLocal);
@@ -362,6 +429,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       return () => {
         cancelled = true;
         clearTimers();
+        video.removeEventListener('loadedmetadata', onLoadedMetadata);
         video.removeEventListener('playing', onPlaying);
         video.removeEventListener('pause', onPause);
         video.removeEventListener('ended', onEnded);
@@ -409,6 +477,12 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         if (hlsRef.current && hlsRef.current.audioTracks.length > trackId) {
           hlsRef.current.audioTrack = trackId;
           emitTracks(hlsRef.current, videoRef.current);
+        } else if (videoRef.current && (videoRef.current as any).audioTracks) {
+          const ats = (videoRef.current as any).audioTracks;
+          for (let i = 0; i < ats.length; i++) {
+            ats[i].enabled = i === trackId;
+          }
+          emitTracks(null, videoRef.current);
         }
       },
       setSubtitleTrack: (trackId: number) => {

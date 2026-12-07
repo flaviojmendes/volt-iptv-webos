@@ -8,10 +8,7 @@ export function detectStreamFormat(url: string): StreamFormat {
   if (lower.endsWith('.mp4') || lower.endsWith('.m4v') || lower.endsWith('.webm') || lower.endsWith('.mkv')) {
     return 'mp4';
   }
-  if (lower.endsWith('.ts') || lower.includes('/live/')) {
-    return 'ts';
-  }
-  return 'hls';
+  return 'ts';
 }
 
 function detectContentKind(group: string, url: string, name: string): ContentKind {
