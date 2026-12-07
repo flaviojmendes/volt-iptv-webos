@@ -166,7 +166,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
   }, [props.numericDigits, props.liveChannels, props.channels]);
 
   return (
-    <div className="w-screen h-screen h-[100dvh] flex flex-col bg-[#09090B] text-paper overflow-hidden select-none">
+    <div className="fixed inset-0 flex flex-col bg-[#09090B] text-paper overflow-hidden select-none">
       {!props.isFullscreen && (
         <>
           <TopNavBar

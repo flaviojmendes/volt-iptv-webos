@@ -55,6 +55,14 @@ textarea {
   background: #CCFF00;
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* ==========================================================================
    MINIMALIST ARCHITECTURAL BRUTALIST PRIMITIVES (Chromium 53+ Safe)
    ========================================================================== */

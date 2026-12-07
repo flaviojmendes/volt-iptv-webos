@@ -125,7 +125,10 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = ({
     <>
       {/* Mobile / Tablet Touch Bottom Nav (< lg) */}
       {onSelectView && (
-        <nav className="lg:hidden w-full shrink-0 bg-[#0B0B0E] border-t border-[#232329] grid grid-cols-5">
+        <nav
+          className="lg:hidden relative z-30 w-full shrink-0 bg-[#0B0B0E] border-t border-[#232329] grid grid-cols-5"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        >
           {mobileTabs.map((t) => {
             const active = activeView === t.view;
             return (
@@ -133,8 +136,8 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = ({
                 key={t.view}
                 type="button"
                 onClick={() => onSelectView(t.view)}
-                className={`py-3 text-center font-tv-display text-xs relative transition-colors ${
-                  active ? 'text-paper font-semibold bg-[#141418]' : 'text-muted'
+                className={`py-3.5 text-center font-tv-display text-xs relative transition-colors ${
+                  active ? 'text-volt font-semibold bg-[#141418]' : 'text-muted'
                 }`}
               >
                 {active && (

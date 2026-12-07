@@ -317,7 +317,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
         )}
 
         {/* Horizontal Swipeable Live Groups Strip */}
-        <div className="flex items-center space-x-1.5 overflow-x-auto px-3 py-2">
+        <div className="no-scrollbar flex items-center space-x-1.5 overflow-x-auto px-3 py-2">
           {[...systemCategories, ...groupCategories].map((cat) => {
             const active = selectedCategory === cat.id;
             return (
