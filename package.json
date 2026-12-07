@@ -2,6 +2,7 @@
   "name": "volt-iptv-webos",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Neo-Brutalist 10-Foot IPTV Player for LG webOS Smart TVs (webOS 4.0+ / Chromium 53+)",
   "scripts": {
     "dev": "vite --host",

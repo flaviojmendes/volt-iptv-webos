@@ -163,6 +163,7 @@ export async function GET(request: Request): Promise<Response> {
       device: record || defaultRecord(code),
     });
   } catch (err: any) {
+    console.error('[api/tv] GET failed:', err);
     safeMetric('volt.tv.sync_read', 1, { role, outcome: 'error' });
     return jsonResponse({ error: err?.message || 'Failed to read TV state' }, 500);
   }
@@ -264,6 +265,7 @@ export async function POST(request: Request): Promise<Response> {
 
     return jsonResponse({ storageMode, device: nextRecord, added: entry }, 200);
   } catch (err: any) {
+    console.error('[api/tv] POST failed:', err);
     safeMetric('volt.tv.playlist_add', 1, { outcome: 'error' });
     return jsonResponse({ error: err?.message || 'Failed to save playlist to TV' }, 400);
   }
@@ -301,6 +303,7 @@ export async function DELETE(request: Request): Promise<Response> {
 
     return jsonResponse({ storageMode: getStorageMode(), device: nextRecord });
   } catch (err: any) {
+    console.error('[api/tv] DELETE failed:', err);
     return jsonResponse({ error: err?.message || 'Failed to delete playlist' }, 500);
   }
 }
