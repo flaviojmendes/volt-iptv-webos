@@ -1,5 +1,10 @@
 import { Channel, ContentKind, StreamFormat, XtreamCredentials } from '../types/iptv';
-import { classifyBareLiveChannel, extractYearFromTitle, parseEpisodeMetadata } from '../utils/catalog';
+import {
+  classifyBareLiveChannel,
+  extractYearFromTitle,
+  isSeparatorTitle,
+  parseEpisodeMetadata,
+} from '../utils/catalog';
 
 // ============================================================================
 // PRE-COMPILED MODULE-LEVEL REGEXPS (ZERO PER-LINE REGEXP COMPILATION)
@@ -300,6 +305,11 @@ export function createM3UStreamParser(playlistPrefix = 'm3u') {
       const cleanStreamUrl = stripInlinePipeHeaders(line);
       const urlLowerNoQuery = stripQueryLower(cleanStreamUrl);
       const meta = pendingMeta || { name: `Stream ${seq}` };
+      if (isSeparatorTitle(meta.name)) {
+        pendingMeta = null;
+        pendingExtGrp = undefined;
+        return;
+      }
       const rawGroupHint = meta.group || pendingExtGrp;
       const prelimGroup = rawGroupHint || inferFallbackGroupFromUrl(urlLowerNoQuery) || '';
 

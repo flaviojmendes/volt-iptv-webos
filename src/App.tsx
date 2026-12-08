@@ -40,6 +40,8 @@ import {
   buildSeriesCatalog,
   countUniqueSeriesShows,
   GroupSummary,
+  hasLegacyJunkGroups,
+  reclassifyCachedChannels,
   SearchIndexEntry,
 } from './utils/catalog';
 import { getCompanionBaseUrl, getOrCreateTvDeviceCode, setLastSyncedRevision } from './config/companion';
@@ -579,6 +581,23 @@ export const App: React.FC = () => {
 
         if (!mounted) return;
         if (chList.length > 0) {
+          // Instant v5 local re-categorization when legacy junk groups (General/Us1/Il/Tr/Run/Central) exist
+          const hadJunkGroups = hasLegacyJunkGroups(chList);
+          if (hadJunkGroups) {
+            chList = reclassifyCachedChannels(chList);
+            if (activeMeta) {
+              try {
+                await savePlaylistBundle(
+                  { ...activeMeta, channelCount: chList.length, updatedAt: Date.now() },
+                  chList,
+                  epg
+                );
+              } catch {
+                // Non-fatal on tight TV storage quota
+              }
+            }
+          }
+
           setChannels(chList);
           setEpgMap(epg);
           const restored =
@@ -590,18 +609,19 @@ export const App: React.FC = () => {
           setShowWizard(false);
           setHydrating(false);
 
-          // Auto-upgrade cached playlist once to v4 (m3u_plus + m3u8 + smart bare-M3U categories)
+          // Auto-upgrade cached playlist once to v5 (m3u_plus + m3u8 + real provider categories/posters)
           const distinctGroups = new Set(
             chList.map((c) => (c.group || 'General').trim().toLowerCase())
           );
           const needsUpgrade =
-            localStorage.getItem('volt_parser_ver') !== 'v4' &&
-            (distinctGroups.size <= 3 ||
+            localStorage.getItem('volt_parser_ver') !== 'v5' &&
+            (hadJunkGroups ||
+              distinctGroups.size <= 3 ||
               (Boolean(activeMeta?.url) &&
                 upgradeToHlsOutputIfApplicable(activeMeta!.url!) !== activeMeta!.url!));
 
           if (needsUpgrade && activeMeta) {
-            localStorage.setItem('volt_parser_ver', 'v4');
+            localStorage.setItem('volt_parser_ver', 'v5');
             (async () => {
               try {
                 let reparsed: Channel[] | null = null;
@@ -802,7 +822,7 @@ export const App: React.FC = () => {
           channelCount: list.length,
           updatedAt: Date.now(),
         };
-        localStorage.setItem('volt_parser_ver', 'v4');
+        localStorage.setItem('volt_parser_ver', 'v5');
         await activatePlaylistData(meta, list, epg);
         return true;
       } catch (err: any) {
@@ -833,7 +853,7 @@ export const App: React.FC = () => {
           channelCount: list.length,
           updatedAt: Date.now(),
         };
-        localStorage.setItem('volt_parser_ver', 'v4');
+        localStorage.setItem('volt_parser_ver', 'v5');
         await activatePlaylistData(meta, list, epg);
         return true;
       } catch (err: any) {
@@ -865,7 +885,7 @@ export const App: React.FC = () => {
           channelCount: list.length,
           updatedAt: Date.now(),
         };
-        localStorage.setItem('volt_parser_ver', 'v4');
+        localStorage.setItem('volt_parser_ver', 'v5');
         await activatePlaylistData(meta, list, epg);
         return true;
       } catch (err: any) {
@@ -896,7 +916,7 @@ export const App: React.FC = () => {
           channelCount: list.length,
           updatedAt: Date.now(),
         };
-        localStorage.setItem('volt_parser_ver', 'v4');
+        localStorage.setItem('volt_parser_ver', 'v5');
         await activatePlaylistData(meta, list, epg);
         return true;
       } catch (err: any) {

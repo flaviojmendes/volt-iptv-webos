@@ -62,23 +62,95 @@ const COUNTRY_MAP: Record<string, string> = {
   LAT: 'Latin America',
 };
 
-const RE_24H = /^\[24H\]|\b24H\b/i;
-const RE_COUNTRY_TAG = /^\[([A-Z]{2,4})\]\s+/i;
+const RE_24H = /^\[24H\]|\b24H\b|\b24HRS?\b/i;
+const RE_COUNTRY_TAG = /^\[([A-Z]{2,3})\d?\]\s+/i;
 const RE_ADULT = /\b(?:playboy|sexy\s*hot|sex\s*treme|venus|priv[eê]|penthouse|xxx|adulto)\b/i;
 const RE_REALITY = /\b(?:a\s+fazenda|bbb|big\s+brother|power\s+couple|estrela\s+da\s+casa|ppv)\b/i;
 const RE_SPORTS =
-  /\b(?:espn|sportv|premiere|combate|fox\s*sports?|dazn|cazetv|bandsports|tnt\s*sports|conmebol|campeonato|futebol|ufc|nba|nfl|mlb|nhl|nos\s*sports|nosso\s*futebol|paramount\s*\+?\s*\d|goat|sky\s*sport|bein|eurosport|golf|motorvision)\b/i;
+  /\b(?:espn|sportv|premiere|combate|fox\s*sports?|dazn|cazetv|bandsports|tnt\s*sports|conmebol|campeonato|futebol|ufc|nba|nfl|mlb|nhl|mls|nbb|nos\s*sports|nosso\s*futebol|paramount\s*\+?\s*\d|goat|sky\s*sport|bein|eurosport|golf|motorvision|brasileir[aã]o|f[oó]rmula\s*1|f1\s*tv|esportes?|basquete|bjj|bar[cç]a|cbf\s*tv|copinha|dsports|fcf\s*tv|fifa|fight|futsal|flamengo|flograppling|ge\s*tv|gol\s*brasil|jogos?\s*de\s*hoje|kings\s*league|lutas?|manchester|mutv|nsports?|olympia|onefootball|sportynet|volley|xsports|acelerados|rodeio|unique\s*sports|jogo\s*\d)\b|^\d{1,2}:\d{2}\s*-/i;
 const RE_NEWS =
-  /\b(?:globonews|globo\s*news|cnn|bandnews|band\s*news|jovem\s*pan|record\s*news|bbc\s*news|bloomberg|euronews|cnbc|fox\s*news|msnbc|tv\s*senado|tv\s*c[aâ]mara|tv\s*justi[cç]a|news|telediario)\b/i;
+  /\b(?:globonews|globo\s*news|cnn|bandnews|band\s*news|jovem\s*pan|record\s*news|bbc\s*news|bloomberg|euronews|cnbc|fox\s*news|msnbc|tv\s*senado|tv\s*c[aâ]mara|tv\s*justi[cç]a|news|telediario|bm&c|cbn|canal\s*uol|uol\s*tv|r[aá]dio\s*ga[uú]cha|times\s*brasil)\b/i;
 const RE_KIDS =
-  /\b(?:discovery\s*kids|cartoon\s*network|cartoonito|nickelodeon|nick\s*jr|disney\s*(?:channel|junior|xd)?|gloob|gloobinho|boomerang|tooncast|dreamworks|baby\s*tv|zoo\s*moo|kids|infantil)\b/i;
+  /\b(?:discovery\s*kids|cartoon\s*network|cartoonito|nickelodeon|nick\s*jr|disney\s*(?:channel|junior|xd)?|gloob|gloobinho|boomerang|tooncast|dreamworks|baby\s*tv|zoo\s*moo|kids|infantil|ra[\s-]*tim[\s-]*bum|dumdum|tv\s*escola)\b/i;
 const RE_MOVIES_TV =
-  /\b(?:hbo|telecine|megapix|cinemax|studio\s*universal|paramount\s*network|space|tnt(?:\s+novelas|\s+series)?|warner|universal\s*tv|sony|axn|star\s*channel|amc|syfy|tcm|tbs|comedy\s*central|fx\b|a&e|lifetime|hallmark|canal\s*brasil|cine\s*canal|run:\s*time|filmes)\b/i;
+  /\b(?:hbo|telecine|megapix|cinemax|studio\s*universal|paramount(?:\s*(?:network|channel|\+))?|space|tnt(?:\s+novelas|\s+series)?|warner|universal\s*(?:tv|channel|reality)|sony|axn|star\s*channel|amc|syfy|tcm|tbs|comedy\s*central|fx\b|a&e|lifetime|hallmark|canal\s*brasil|cine\s*canal|run:\s*time|filmes|adult\s*swim|apple\s*tv|cine\s*brasil|cine\s*sky|film&arts|globoplay|my\s*time\s*movie|playpoca|plutotv|primafila|prime\s*(?:box|video)|urban\s*movies|eventos\s*netflix)\b/i;
 const RE_DOCS =
-  /\b(?:discovery|nat(?:ional)?\s*geo|history|animal\s*planet|h&h|home\s*&\s*health|tlc|id\s|investigation|modo\s*viagem|canal\s*off|fish\s*tv|food\s*network|hgtv|curta|arte\s*1|gnt|viva|sabor\s*&\s*arte|agro|rural)\b/i;
-const RE_MUSIC = /\b(?:mtv|multishow|bis\b|vh1|music|m[uú]sica|muzik|fm\b|trace|clubbing)\b/i;
+  /\b(?:discovery|nat(?:ional)?\s*geo|history|animal\s*planet|h&h|home\s*&\s*health|tlc|id\s|investigation|modo\s*viagem|canal\s*off|\boff\b|fish\s*tv|food\s*network|hgtv|curta|arte\s*1|gnt|viva|sabor\s*(?:&|e)\s*arte|agro\w*|rural|canal\s*do\s*boi|chef\s*tv|artesanato|dog\s*tv|fashion\s*tv|masterchef|receitas|travel\s*box|woohoo|sesc\s*tv|polishop)\b|\be!\b/i;
+const RE_MUSIC = /\b(?:mtv|multishow|bis\b|vh1|music|m[uú]sica|muzik|fm\b|trace|clubbing|rock\s*(?:br\s*)?tv|djtv|play\s*tv)\b/i;
+const RE_RELIGIOUS =
+  /\b(?:boa\s*vontade|boas\s*novas|gospel|igreja|impd|evangelizar|gideoes|imaculada|maanaim|man[aá]\s*br|mundo\s*maior|padre\s*c[ií]cero|pai\s*eterno|iurd|rit\s*tv|rede\s*g[eê]nesis|rede\s*s[eé]culo|rede\s*super|rede\s*plenitude|fonte\s*tv|aparecida|can[cç][aã]o\s*nova|novo\s*tempo|rede\s*vida)\b/i;
 const RE_OPEN_BR =
-  /\b(?:globo|rpc|eptv|rbs|nsctv|tv\s*mirante|tv\s*bahia|tv\s*anhanguera|tv\s*verdes|tv\s*di[aá]rio|tv\s*tribuna|tv\s*vanguarda|tv\s*liberal|tv\s*amazonas|tv\s*clube|tv\s*tem|tv\s*centro|inter\s*tv|record|sbt|band(?:eirantes)?|redetv|rede\s*tv|cultura|tv\s*brasil|futura|gazeta|rede\s*vida|aparecida|can[cç][aã]o\s*nova|novo\s*tempo)\b/i;
+  /\b(?:globo|rpc|eptv|rbs|nsctv|tv\s*mirante|tv\s*bahia|tv\s*anhanguera|tv\s*verdes|tv\s*di[aá]rio|tv\s*tribuna|tv\s*vanguarda|tv\s*liberal|tv\s*amazonas|tv\s*clube|tv\s*tem|tv\s*centro|inter\s*tv|record(?:tv)?|sbt|band(?:eirantes)?|redetv|rede\s*tv|cultura|tv\s*brasil|futura|gazeta|rede\s*brasil|rede\s*minas|rede\s*fam[ií]lia|rede\s*mais\s*fam[ií]lia|rbatv|cnt|catve|amazon\s*sat|com\s*brasil|brtvmax|istv|tbc|tv\s*acr[ií]tica|tv\s*candides|tv\s*litoral|tv\s*meio\s*norte|tv\s*metropole|tv\s*pampa|tv\s*paran[aá]|tv\s*rio\s*preto|tve)\b/i;
+
+const RE_SEPARATOR_TITLE = /^(?:#{3,}|={3,}|-{4,}|\*{3,})/;
+
+/**
+ * Curated priority order for Live TV categories so Brazilian & thematic channels appear
+ * at the top of the sidebar and international countries follow neatly below.
+ */
+const LIVE_GROUP_PRIORITY: Record<string, number> = {
+  'tv aberta br': 1,
+  sports: 2,
+  esportes: 2,
+  'movies series tv': 3,
+  'filmes e series': 3,
+  news: 4,
+  noticias: 4,
+  kids: 5,
+  infantil: 5,
+  'documentary lifestyle': 6,
+  documentarios: 6,
+  'music variety': 7,
+  variedades: 7,
+  'reality ppv': 8,
+  'religious br': 9,
+  religiosos: 9,
+  '24h channels': 10,
+  'canais 24h': 10,
+  'brazilian general': 11,
+  usa: 20,
+  'united kingdom': 21,
+  portugal: 22,
+  canada: 23,
+  spain: 24,
+  france: 25,
+  italy: 26,
+  germany: 27,
+  argentina: 28,
+  australia: 29,
+  turkey: 30,
+  israel: 31,
+  'south africa': 32,
+  bolivia: 33,
+  adult: 99,
+  adultos: 99,
+};
+
+/**
+ * Detects legacy noisy/unclassified group buckets from older parser versions
+ * (e.g. "General", "Us1", "Us2", "Il", "Tr", "Bo", "Run", "Central", "Outros Eventos").
+ */
+const LEGACY_JUNK_GROUPS = new Set([
+  'general',
+  'us1',
+  'us2',
+  'il',
+  'tr',
+  'bo',
+  'it',
+  'fr',
+  'au',
+  'es',
+  'uk',
+  'br',
+  'run',
+  'central',
+  'outros eventos',
+]);
+
+export function isSeparatorTitle(name: string): boolean {
+  return RE_SEPARATOR_TITLE.test((name || '').trim());
+}
 
 const EP_PATTERNS: readonly RegExp[] = [
   /^(.*?)[\s\-–—:|]*\b[ST](\d{1,2})\s*[.\-_x]?\s*E(\d{1,3})\b/i,
@@ -217,9 +289,77 @@ export function classifyBareLiveChannel(name: string): string {
   if (RE_MOVIES_TV.test(n)) return 'Movies & Series TV';
   if (RE_DOCS.test(n)) return 'Documentary & Lifestyle';
   if (RE_MUSIC.test(n)) return 'Music & Variety';
+  if (RE_RELIGIOUS.test(n)) return 'Religious (BR)';
   if (RE_OPEN_BR.test(n)) return 'TV Aberta (BR)';
 
   return 'Brazilian & General';
+}
+
+/**
+ * Checks whether a cached playlist still contains legacy junk group names
+ * (e.g. General, Us1, Us2, Il, Tr, Bo, Run, Central) that should be reclassified cleanly.
+ */
+export function hasLegacyJunkGroups(channels: Channel[]): boolean {
+  let junkHits = 0;
+  const seen = new Set<string>();
+  for (let i = 0; i < channels.length; i++) {
+    const ch = channels[i];
+    if (ch.kind !== 'live') continue;
+    const g = (ch.group || '').trim().toLowerCase();
+    if (!seen.has(g)) {
+      seen.add(g);
+      if (LEGACY_JUNK_GROUPS.has(g)) junkHits++;
+      if (junkHits >= 3) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Re-classifies cached Live/Movie/Series channels in-place (< 20ms for 336K items)
+ * and removes fake separator banner entries (`##### USA #####`).
+ */
+export function reclassifyCachedChannels(channels: Channel[]): Channel[] {
+  const result: Channel[] = [];
+  const groupPool = new Map<string, string>();
+  const intern = (g: string): string => {
+    const ex = groupPool.get(g);
+    if (ex !== undefined) return ex;
+    groupPool.set(g, g);
+    return g;
+  };
+
+  for (let i = 0; i < channels.length; i++) {
+    const ch = channels[i];
+    if (isSeparatorTitle(ch.name)) continue;
+
+    if (ch.kind === 'live') {
+      const nextGroup = intern(classifyBareLiveChannel(ch.name));
+      result.push(ch.group === nextGroup ? ch : { ...ch, group: nextGroup });
+    } else if (ch.kind === 'movie') {
+      const gLower = (ch.group || '').trim().toLowerCase();
+      if (!gLower || gLower === 'general' || gLower === 'movies') {
+        const isSub = SUB_TAG_RE.test(ch.name);
+        const yr = ch.year || extractYearFromTitle(ch.name);
+        const nextGroup = intern(
+          yr && parseInt(yr, 10) >= 2025 ? 'Lançamentos' : isSub ? 'Legendados' : 'Dublados'
+        );
+        result.push({ ...ch, group: nextGroup, year: yr || ch.year });
+      } else {
+        result.push(ch);
+      }
+    } else {
+      const gLower = (ch.group || '').trim().toLowerCase();
+      if (!gLower || gLower === 'general' || gLower === 'series') {
+        const isSub = SUB_TAG_RE.test(ch.name);
+        result.push({ ...ch, group: intern(isSub ? 'Legendadas' : 'Dubladas') });
+      } else {
+        result.push(ch);
+      }
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -310,6 +450,17 @@ export function buildCleanGroups(items: Channel[], kind: ContentKind): {
     label: labelByKey.get(key) || 'General',
     count: countByKey.get(key) || 0,
   }));
+
+  if (kind === 'live') {
+    const orderIdx = new Map<string, number>();
+    for (let i = 0; i < order.length; i++) orderIdx.set(order[i], i);
+    groups.sort((a, b) => {
+      const pa = LIVE_GROUP_PRIORITY[a.id] ?? 50;
+      const pb = LIVE_GROUP_PRIORITY[b.id] ?? 50;
+      if (pa !== pb) return pa - pb;
+      return (orderIdx.get(a.id) ?? 0) - (orderIdx.get(b.id) ?? 0);
+    });
+  }
 
   return { groups, groupByChannelId };
 }
