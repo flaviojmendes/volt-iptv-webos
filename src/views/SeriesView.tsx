@@ -100,6 +100,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
       >
         {/* 16:9 Episode Thumbnail -> Morphs into Live Preview (explicit height for webOS Chromium) */}
         <div className="relative w-full h-[140px] sm:w-52 sm:h-[118px] lg:w-60 lg:h-[134px] shrink-0 bg-[#0C0C0F] overflow-hidden flex items-center justify-center">
+          <div className="tv-card-sheen" />
           {thumb && !imgErr ? (
             <img
               src={thumb}
@@ -107,7 +108,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
               loading="lazy"
               decoding="async"
               onError={() => setImgErr(true)}
-              className="absolute inset-0 w-full h-full object-cover object-center opacity-80"
+              className="tv-card-art absolute inset-0 w-full h-full object-cover object-center opacity-85"
             />
           ) : (
             <div className="w-full h-full bg-gradient-to-br from-[#181822] via-[#111117] to-[#09090B] flex flex-col items-center justify-center p-3">
@@ -641,11 +642,12 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
 
     return (
       <div
+        key={`series-detail-${selectedShow.id}`}
         onScroll={() => {
           clearDetailTimer();
           setDetailPreviewTarget(null);
         }}
-        className="w-full h-full flex flex-col bg-[#09090B] overflow-y-auto overflow-x-hidden"
+        className="tv-view-enter w-full h-full flex flex-col bg-[#09090B] overflow-y-auto overflow-x-hidden"
       >
         {/* Full-Width Cinematic Show Hero Banner with Live Trailer Preview */}
         <div className="relative w-full min-h-[260px] lg:min-h-[360px] border-b border-[#232329] bg-[#0C0C0F] overflow-hidden flex items-end shrink-0">

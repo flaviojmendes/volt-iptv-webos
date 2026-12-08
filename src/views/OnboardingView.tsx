@@ -64,7 +64,7 @@ const BrutalTextInput: React.FC<FocusInputProps> = ({
   });
 
   return (
-    <div {...focusProps} className="tv-focusable-frame bg-[#09090B] border border-[#26262E] px-3.5 py-2.5">
+    <div {...focusProps} className="tv-focusable-frame tv-focusable-static bg-[#09090B] border border-[#26262E] px-3.5 py-2.5">
       <label className="block font-tv-mono text-[11px] text-muted uppercase tracking-wider mb-1">
         {label}
       </label>

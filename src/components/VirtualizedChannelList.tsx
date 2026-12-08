@@ -3,6 +3,7 @@ import { Channel, EpgProgram } from '../types/iptv';
 import { getChannelNowNext } from '../utils/epg';
 import { Direction, useFocusable, useSpatialNavigation } from '../navigation/SpatialNavigation';
 import { ChannelLogoBadge } from './BrutalUI';
+import { smoothScrollTo } from '../utils/smoothScroll';
 
 interface VirtualizedChannelListProps {
   channels: Channel[];
@@ -119,44 +120,46 @@ const ChannelRow: React.FC<ChannelRowProps> = React.memo(
             <span className="absolute left-0 top-0 bottom-0 w-[3px] bg-volt pointer-events-none" />
           )}
 
-          {/* Minimal Tabular Channel Number */}
-          <span className="font-tv-mono text-xs text-[#666672] focus-muted w-10 shrink-0">
-            {String(channel.number).padStart(3, '0')}
-          </span>
+          <div className="tv-channel-row-inner flex items-center flex-1 min-w-0">
+            {/* Minimal Tabular Channel Number */}
+            <span className="font-tv-mono text-xs text-[#666672] focus-muted w-10 shrink-0">
+              {String(channel.number).padStart(3, '0')}
+            </span>
 
-          {/* Clean Full-Color Logo */}
-          <div className="mr-3.5 shrink-0">
-            <ChannelLogoBadge channel={channel} size="sm" />
-          </div>
-
-          {/* Editorial Channel Title + Quiet Show Title */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between space-x-2">
-              <span
-                className="font-tv-display truncate leading-snug focus-ink text-paper"
-                style={{ fontSize: 'var(--text-body)' }}
-              >
-                {channel.name}
-              </span>
-              <div className="flex items-center space-x-2 shrink-0">
-                {isFavorite && (
-                  <span className="font-tv-mono text-xs text-volt focus-ink">★</span>
-                )}
-                {isPlaying && (
-                  <span className="w-2 h-2 bg-[#E11D48] focus-badge-invert inline-block" />
-                )}
-              </div>
+            {/* Clean Full-Color Logo */}
+            <div className="mr-3.5 shrink-0">
+              <ChannelLogoBadge channel={channel} size="sm" />
             </div>
 
-            <div className="flex items-center mt-1 space-x-3">
-              <span className="font-tv-mono text-xs text-muted focus-muted truncate flex-1">
-                {epg.current.title}
-              </span>
-              <div className="focus-progress-track w-14 h-[3px] bg-[#232329] shrink-0 overflow-hidden">
-                <div
-                  className="focus-progress-fill h-full bg-[#52525B]"
-                  style={{ width: `${Math.round(epg.progressPct)}%` }}
-                />
+            {/* Editorial Channel Title + Quiet Show Title */}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between space-x-2">
+                <span
+                  className="font-tv-display truncate leading-snug focus-ink text-paper"
+                  style={{ fontSize: 'var(--text-body)' }}
+                >
+                  {channel.name}
+                </span>
+                <div className="flex items-center space-x-2 shrink-0">
+                  {isFavorite && (
+                    <span className="font-tv-mono text-xs text-volt focus-ink">★</span>
+                  )}
+                  {isPlaying && (
+                    <span className="w-2 h-2 bg-[#E11D48] focus-badge-invert inline-block" />
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center mt-1 space-x-3">
+                <span className="font-tv-mono text-xs text-muted focus-muted truncate flex-1">
+                  {epg.current.title}
+                </span>
+                <div className="focus-progress-track w-14 h-[3px] bg-[#232329] shrink-0 overflow-hidden">
+                  <div
+                    className="focus-progress-fill h-full bg-[#52525B]"
+                    style={{ width: `${Math.round(epg.progressPct)}%` }}
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -245,14 +248,20 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
       const targetBottom = targetTop + ROW_HEIGHT;
 
       if (el) {
-        if (targetTop < el.scrollTop + 12) {
-          const nextScroll = Math.max(0, targetTop - 12);
-          el.scrollTop = nextScroll;
-          setScrollTop(nextScroll);
-        } else if (targetBottom > el.scrollTop + viewportHeight - 12) {
-          const nextScroll = Math.max(0, targetBottom - viewportHeight + 16);
-          el.scrollTop = nextScroll;
-          setScrollTop(nextScroll);
+        if (targetTop < el.scrollTop + 20) {
+          const nextScroll = Math.max(0, targetTop - 20);
+          smoothScrollTo(el, {
+            top: nextScroll,
+            durationMs: 145,
+            onUpdate: (top) => setScrollTop(top),
+          });
+        } else if (targetBottom > el.scrollTop + viewportHeight - 20) {
+          const nextScroll = Math.max(0, targetBottom - viewportHeight + 24);
+          smoothScrollTo(el, {
+            top: nextScroll,
+            durationMs: 145,
+            onUpdate: (top) => setScrollTop(top),
+          });
         }
       }
 

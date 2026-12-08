@@ -71,6 +71,7 @@ const RelatedMovieCard: React.FC<RelatedMovieCardProps> = React.memo(
         className="tv-focusable-frame w-[200px] sm:w-[230px] lg:w-[252px] shrink-0 bg-[#111114] border border-[#232329] overflow-hidden cursor-pointer hover:border-[#4A4A56]"
       >
         <div className="relative w-full h-[112px] sm:h-[128px] lg:h-[140px] bg-gradient-to-br from-[#171722] via-[#101017] to-[#09090B] overflow-hidden flex items-center justify-center">
+          <div className="tv-card-sheen" />
           {logo && !imgErr ? (
             <img
               src={logo}
@@ -78,7 +79,7 @@ const RelatedMovieCard: React.FC<RelatedMovieCardProps> = React.memo(
               loading="lazy"
               decoding="async"
               onError={() => setImgErr(true)}
-              className="absolute inset-0 w-full h-full object-cover object-center"
+              className="tv-card-art absolute inset-0 w-full h-full object-cover object-center"
             />
           ) : (
             <div className="w-full h-full p-3 flex flex-col justify-between">
@@ -577,7 +578,10 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     const heroBackdropUrl = detailMeta?.backdropUrl || posterUrl;
 
     return (
-      <div className="w-full h-full flex flex-col bg-[#09090B] overflow-y-auto overflow-x-hidden">
+      <div
+        key={`movie-detail-${selectedMovie.id}`}
+        className="tv-view-enter w-full h-full flex flex-col bg-[#09090B] overflow-y-auto overflow-x-hidden"
+      >
         {/* Full-Width Cinematic Movie Hero Stage */}
         <div className="relative w-full min-h-[360px] lg:min-h-[450px] border-b border-[#232329] bg-[#0C0C0F] overflow-hidden flex items-end shrink-0">
           {heroBackdropUrl && (

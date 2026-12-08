@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { isEditableElement, parseRemoteKeyEvent } from './remoteKeys';
 import { playBackTick, playFocusTick, playSelectClick, unlockTvAudio } from '../utils/tvAudio';
+import { smoothScrollElementIntoView } from '../utils/smoothScroll';
 
 export type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 
@@ -86,14 +87,105 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
   const nodesRef = useRef<Map<string, RegisteredNode>>(new Map());
   const focusedIdRef = useRef<string | null>(null);
   const scopeRef = useRef<string>(activeScope);
+  const gliderRef = useRef<HTMLDivElement | null>(null);
+  const gliderRafRef = useRef<number | null>(null);
+  const gliderSettleTimerRef = useRef<number | null>(null);
+  const pressTimerRef = useRef<number | null>(null);
 
   // Track genuine Magic Remote / mouse movement so D-Pad scrolls never trigger accidental hover focus
   const lastPointerMoveRef = useRef<number>(0);
   const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
 
+  const hideGlider = useCallback(() => {
+    const g = gliderRef.current;
+    if (!g) return;
+    g.style.opacity = '0';
+  }, []);
+
+  const syncGliderToElement = useCallback((el: HTMLElement | null, immediate = false) => {
+    const g = gliderRef.current;
+    if (!g) return;
+    if (!el || !document.body.contains(el)) {
+      g.style.opacity = '0';
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > window.innerHeight) {
+      g.style.opacity = '0';
+      return;
+    }
+    if (immediate) {
+      g.style.transition = 'none';
+    } else {
+      g.style.transition =
+        'transform 185ms cubic-bezier(0.22, 1, 0.36, 1), width 185ms cubic-bezier(0.22, 1, 0.36, 1), height 185ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease-out';
+    }
+    g.style.transform = `translate3d(${Math.round(r.left) - 2}px, ${Math.round(r.top) - 2}px, 0)`;
+    g.style.width = `${Math.round(r.width) + 4}px`;
+    g.style.height = `${Math.round(r.height) + 4}px`;
+    g.style.opacity = '1';
+  }, []);
+
+  const scheduleGliderSync = useCallback(
+    (el: HTMLElement | null) => {
+      if (gliderRafRef.current !== null) window.cancelAnimationFrame(gliderRafRef.current);
+      if (gliderSettleTimerRef.current !== null) window.clearTimeout(gliderSettleTimerRef.current);
+
+      gliderRafRef.current = window.requestAnimationFrame(() => {
+        syncGliderToElement(el, false);
+        gliderRafRef.current = null;
+      });
+
+      // Re-lock glider cleanly once smooth scrolling settles
+      gliderSettleTimerRef.current = window.setTimeout(() => {
+        const curId = focusedIdRef.current;
+        const curEl = curId ? nodesRef.current.get(curId)?.el || null : null;
+        if (curEl === el) {
+          syncGliderToElement(curEl, false);
+        }
+      }, 215);
+    },
+    [syncGliderToElement]
+  );
+
+  const flashPressedState = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    el.setAttribute('data-pressed', 'true');
+    if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+    pressTimerRef.current = window.setTimeout(() => {
+      el.setAttribute('data-pressed', 'false');
+    }, 135);
+  }, []);
+
   useEffect(() => {
     scopeRef.current = activeScope;
-  }, [activeScope]);
+    hideGlider();
+  }, [activeScope, hideGlider]);
+
+  // Keep glider aligned on scroll / resize without blocking the scroll thread
+  useEffect(() => {
+    let scrollRaf: number | null = null;
+    const onViewportChange = () => {
+      if (scrollRaf !== null) return;
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = null;
+        const curId = focusedIdRef.current;
+        const curNode = curId ? nodesRef.current.get(curId) : null;
+        if (curNode?.el && (curNode.scope || 'root') === scopeRef.current) {
+          syncGliderToElement(curNode.el, true);
+        } else {
+          hideGlider();
+        }
+      });
+    };
+    window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    return () => {
+      if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf);
+      window.removeEventListener('scroll', onViewportChange, { capture: true });
+      window.removeEventListener('resize', onViewportChange);
+    };
+  }, [syncGliderToElement, hideGlider]);
 
   const setScope = useCallback((nextScope: string) => {
     scopeRef.current = nextScope;
@@ -138,47 +230,54 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
     const existing = nodesRef.current.get(id);
     if (existing?.el) {
       existing.el.setAttribute('data-focused', 'false');
+      existing.el.setAttribute('data-pressed', 'false');
     }
     nodesRef.current.delete(id);
-  }, []);
+    if (focusedIdRef.current === id) {
+      focusedIdRef.current = null;
+      hideGlider();
+    }
+  }, [hideGlider]);
 
-  const setFocus = useCallback((id: string, opts?: { scroll?: boolean; fromPointer?: boolean }) => {
-    const node = nodesRef.current.get(id);
-    if (!node || node.disabled) return;
+  const setFocus = useCallback(
+    (id: string, opts?: { scroll?: boolean; fromPointer?: boolean }) => {
+      const node = nodesRef.current.get(id);
+      if (!node || node.disabled) return;
 
-    const prevId = focusedIdRef.current;
-    if (prevId === id) {
-      if (node.el && node.el.getAttribute('data-focused') !== 'true') {
+      const prevId = focusedIdRef.current;
+      if (prevId === id) {
+        if (node.el && node.el.getAttribute('data-focused') !== 'true') {
+          node.el.setAttribute('data-focused', 'true');
+        }
+        scheduleGliderSync(node.el);
+        return;
+      }
+
+      if (prevId) {
+        const prevNode = nodesRef.current.get(prevId);
+        if (prevNode?.el) {
+          prevNode.el.setAttribute('data-focused', 'false');
+          prevNode.el.setAttribute('data-pressed', 'false');
+        }
+      }
+
+      focusedIdRef.current = id;
+      if (node.el) {
         node.el.setAttribute('data-focused', 'true');
       }
-      return;
-    }
 
-    if (prevId) {
-      const prevNode = nodesRef.current.get(prevId);
-      if (prevNode?.el) {
-        prevNode.el.setAttribute('data-focused', 'false');
+      if (opts?.scroll !== false && !opts?.fromPointer && node.el) {
+        smoothScrollElementIntoView(node.el, { marginX: 72, marginY: 64, durationMs: 180 });
       }
-    }
 
-    focusedIdRef.current = id;
-    if (node.el) {
-      node.el.setAttribute('data-focused', 'true');
-    }
+      scheduleGliderSync(node.el);
 
-    if (opts?.scroll !== false && !opts?.fromPointer && node.el) {
-      try {
-        node.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      } catch {
-        // Fallback for older webOS Chromium
-        node.el.scrollIntoView(false);
+      if (node.onFocus) {
+        node.onFocus();
       }
-    }
-
-    if (node.onFocus) {
-      node.onFocus();
-    }
-  }, []);
+    },
+    [scheduleGliderSync]
+  );
 
   // Measure each candidate's bounding rect ONCE per directional move (avoids double layout reflow)
   const getScopedCandidates = useCallback((): ScopedCandidate[] => {
@@ -296,17 +395,26 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
 
   const triggerEnter = useCallback(() => {
     const curId = focusedIdRef.current;
-    if (!curId) return;
+    if (!curId) {
+      // Zero-stuck recovery: focus first visible element if nothing was focused yet
+      const candidates = getScopedCandidates();
+      if (candidates.length > 0) {
+        setFocus(candidates[0].node.id);
+      }
+      return;
+    }
     const node = nodesRef.current.get(curId);
     if (!node || node.disabled) return;
     if ((node.scope || 'root') !== scopeRef.current) return;
+
+    flashPressedState(node.el);
 
     if (node.onEnter) {
       node.onEnter();
     } else if (node.el) {
       node.el.click();
     }
-  }, []);
+  }, [flashPressedState, getScopedCandidates, setFocus]);
 
   const hasPointerMovedRecently = useCallback(() => {
     return Date.now() - lastPointerMoveRef.current < 350;
@@ -471,7 +579,12 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
     ]
   );
 
-  return <SpatialContext.Provider value={contextValue}>{children}</SpatialContext.Provider>;
+  return (
+    <SpatialContext.Provider value={contextValue}>
+      {children}
+      <div ref={gliderRef} className="volt-focus-glider" aria-hidden="true" />
+    </SpatialContext.Provider>
+  );
 };
 
 export function useSpatialNavigation() {

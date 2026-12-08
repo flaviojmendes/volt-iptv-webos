@@ -64,6 +64,7 @@ const HomeCard: React.FC<HomeCardProps> = React.memo(
         className="tv-focusable-frame w-[224px] sm:w-[252px] lg:w-[272px] shrink-0 bg-[#111114] border border-[#232329] overflow-hidden cursor-pointer hover:border-[#4A4A56]"
       >
         <div className="relative w-full h-[126px] sm:h-[140px] lg:h-[150px] bg-gradient-to-br from-[#171722] via-[#101017] to-[#09090B] overflow-hidden flex items-center justify-center">
+          <div className="tv-card-sheen" />
           {logo && !imgErr ? (
             <img
               src={logo}
@@ -71,7 +72,7 @@ const HomeCard: React.FC<HomeCardProps> = React.memo(
               loading="lazy"
               decoding="async"
               onError={() => setImgErr(true)}
-              className="absolute inset-0 w-full h-full object-cover object-center"
+              className="tv-card-art absolute inset-0 w-full h-full object-cover object-center"
             />
           ) : channelFallback ? (
             <div className="flex flex-col items-center justify-center p-4 text-center">

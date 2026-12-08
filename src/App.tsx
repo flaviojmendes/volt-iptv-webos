@@ -282,6 +282,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           />
 
           <main className="flex-1 min-h-0 overflow-hidden relative">
+            <div key={`view-${props.activeView}`} className="tv-view-enter w-full h-full">
             {props.activeView === 'home' && (
               <HomeView
                 liveChannels={props.displayLiveChannels}
@@ -445,6 +446,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
             )}
 
             {/* Floating Live TV Mini-Player while browsing non-Live tabs */}
+            </div>
             {props.miniPlayerChannel && props.activeView !== 'live' && (
               <MiniPlayer
                 channel={props.miniPlayerChannel}

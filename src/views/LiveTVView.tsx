@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AspectRatioMode,
   Channel,
@@ -237,7 +237,9 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   ]);
 
   const handleHighlightChannel = useCallback((ch: Channel) => {
-    setHighlightedChannel(ch);
+    startTransition(() => {
+      setHighlightedChannel(ch);
+    });
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
     }
@@ -566,7 +568,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
       <section className="hidden lg:flex w-[40%] h-full flex-col bg-[#09090B] p-6 overflow-hidden">
         <div
           {...previewFocusProps}
-          className="tv-focusable-frame relative w-full bg-black border border-[#232329] shrink-0"
+          className="tv-focusable-frame tv-focusable-static relative w-full bg-black border border-[#232329] shrink-0"
           style={{ aspectRatio: '16 / 9', maxHeight: '46%' }}
         >
           {!isMobile && (

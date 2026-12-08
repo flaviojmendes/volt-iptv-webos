@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel } from '../types/iptv';
 import { GroupSummary } from '../utils/catalog';
+import { smoothScrollTo } from '../utils/smoothScroll';
 import { BrutalButton } from './BrutalUI';
 import { TrailerPreview } from './TrailerPreview';
 import { Direction, useFocusable, useSpatialNavigation } from '../navigation/SpatialNavigation';
@@ -156,6 +157,9 @@ const CatalogThumbCard: React.FC<CatalogThumbCardProps> = React.memo(
           className="relative w-full h-[120px] sm:h-[140px] lg:h-[152px] shrink-0 overflow-hidden flex items-center justify-center"
           style={{ background: backdropGradient }}
         >
+          {/* One-shot glass light sweep on card focus */}
+          <div className="tv-card-sheen" />
+
           {/* Base Artwork or Editorial Fallback Poster */}
           {item.logo && !imgErr ? (
             <img
@@ -164,7 +168,7 @@ const CatalogThumbCard: React.FC<CatalogThumbCardProps> = React.memo(
               loading="lazy"
               decoding="async"
               onError={() => setImgErr(true)}
-              className="absolute inset-0 w-full h-full object-cover object-center"
+              className="tv-card-art absolute inset-0 w-full h-full object-cover object-center"
             />
           ) : (
             <div className="w-full h-full p-3.5 flex flex-col justify-between relative">
@@ -339,7 +343,7 @@ const HorizontalRail: React.FC<HorizontalRailProps> = React.memo(
       const el = scrollerRef.current;
       if (!el) return;
       const delta = Math.max(320, el.clientWidth * 0.78) * dir;
-      el.scrollBy({ left: delta, behavior: 'smooth' });
+      smoothScrollTo(el, { left: el.scrollLeft + delta, durationMs: 220 });
       if (dir === 1) {
         setVisibleLimit((prev) => Math.min(rail.items.length, prev + 12));
       }
@@ -575,7 +579,9 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
 
   const handleCardHoverOrFocus = useCallback(
     (item: CatalogItem, cardKey: string) => {
-      setHighlighted(item);
+      startTransition(() => {
+        setHighlighted(item);
+      });
       clearPreviewTimer();
       // Immediately pause any other active trailer so we never overlap decoders
       setTrailerTarget((prev) =>
@@ -664,14 +670,20 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
       if (el) {
         const top = targetRow * gridRowHeight;
         const bottom = top + gridRowHeight;
-        if (top < el.scrollTop + 12) {
-          const next = Math.max(0, top - 12);
-          el.scrollTop = next;
-          setGridScrollTop(next);
-        } else if (bottom > el.scrollTop + gridViewportH - 12) {
-          const next = Math.max(0, bottom - gridViewportH + 16);
-          el.scrollTop = next;
-          setGridScrollTop(next);
+        if (top < el.scrollTop + 20) {
+          const next = Math.max(0, top - 20);
+          smoothScrollTo(el, {
+            top: next,
+            durationMs: 165,
+            onUpdate: (t) => setGridScrollTop(t),
+          });
+        } else if (bottom > el.scrollTop + gridViewportH - 20) {
+          const next = Math.max(0, bottom - gridViewportH + 24);
+          smoothScrollTo(el, {
+            top: next,
+            durationMs: 165,
+            onUpdate: (t) => setGridScrollTop(t),
+          });
         }
       }
       const id = `nf-grid-${target.id}`;
@@ -814,13 +826,14 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
               className="relative w-full min-h-[250px] sm:min-h-[300px] lg:h-[43vh] lg:min-h-[340px] lg:max-h-[450px] border-b border-[#1D1D23] overflow-hidden flex items-end"
               style={{ background: getCinemaBackdrop(heroItem.title) }}
             >
-              {/* Artwork Backdrop */}
+              {/* Artwork Backdrop with smooth crossfade */}
               {heroItem.logo && (
                 <img
+                  key={`hero-bg-${heroItem.id}`}
                   src={heroItem.logo}
                   alt={heroItem.title}
                   decoding="async"
-                  className="absolute inset-0 w-full h-full object-cover opacity-55"
+                  className="tv-hero-fade absolute inset-0 w-full h-full object-cover opacity-55"
                 />
               )}
 
