@@ -4,6 +4,22 @@
 @tailwind components;
 @tailwind utilities;
 
+/* LG webOS Chromium 53-79 fix: Tailwind Preflight's `-webkit-appearance: button`
+   paints native gray button boxes over transparent buttons on older Smart TVs. */
+@layer base {
+  button,
+  [type='button'],
+  [type='reset'],
+  [type='submit'] {
+    -webkit-appearance: none;
+    appearance: none;
+    background-color: transparent;
+    background-image: none;
+    border-width: 0;
+    color: inherit;
+  }
+}
+
 /* Architectural Reset — Strict 0px sharp geometry & TV viewport lock */
 *,
 *::before,

@@ -114,7 +114,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
           osdVisible || status === 'error' ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between space-x-2">
           <div className="flex items-center space-x-2">
             <button
               type="button"
@@ -152,7 +152,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
         }`}
       >
         <div className="bg-[#09090B]/95 border border-[#26262E] p-4 lg:p-6">
-          <div className="flex items-center justify-between gap-6">
+          <div className="flex items-center justify-between space-x-6">
             <div className="flex items-center min-w-0 flex-1">
               {/* Quiet Channel Number */}
               <div className="pr-5 mr-5 border-r border-[#232329] shrink-0 text-right">
@@ -247,8 +247,8 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
           </div>
 
           {/* Clean Flat Action Strip */}
-          <div className="mt-5 pt-4 border-t border-[#1D1D23] flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="mt-5 pt-4 border-t border-[#1D1D23] flex flex-wrap items-center justify-between">
+            <div className="flex flex-wrap items-center space-x-2">
               <BrutalButton
                 focusId="osd-btn-playpause"
                 scope={scope}

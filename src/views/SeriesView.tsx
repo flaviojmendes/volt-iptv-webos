@@ -163,7 +163,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
         {/* Episode Metadata */}
         <div className="flex-1 min-w-0 p-3.5 sm:p-4 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between gap-2 font-tv-mono text-[11px] text-muted">
+            <div className="flex items-center justify-between space-x-2 font-tv-mono text-[11px] text-muted">
               <span className="text-volt font-semibold">
                 Episode {String(episode.episode).padStart(2, '0')}
               </span>
@@ -577,7 +577,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
 
           {/* Foreground Show Info & Actions */}
           <div className="relative z-20 w-full max-w-4xl px-4 pt-16 pb-6 lg:px-8 lg:pb-8">
-            <div className="flex items-center flex-wrap gap-2 font-tv-mono text-xs text-muted">
+            <div className="flex items-center flex-wrap space-x-2 font-tv-mono text-xs text-muted">
               <span className="bg-volt text-ink font-bold uppercase tracking-widest px-2 py-0.5">
                 Series
               </span>
@@ -618,7 +618,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
               </div>
             )}
 
-            <div className="mt-5 flex flex-wrap items-center gap-2.5">
+            <div className="mt-5 flex flex-wrap items-center space-x-2.5">
               <BrutalButton
                 focusId="series-play-first"
                 scope={scope}

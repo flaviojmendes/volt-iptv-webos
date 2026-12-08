@@ -70,7 +70,7 @@ const EpgCell: React.FC<EpgCellProps> = React.memo(
             : 'bg-[#0E0E12] border-[#1D1D23]'
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between space-x-2">
           <span className="font-tv-display text-sm md:text-base text-paper focus-ink truncate leading-tight">
             {program.title}
           </span>
@@ -244,7 +244,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
   return (
     <div className="w-full h-full flex flex-col bg-[#09090B] overflow-hidden">
       {/* Top Program Inspector */}
-      <div className="px-7 py-4 border-b border-[#232329] bg-[#0C0C0F] shrink-0 flex items-center justify-between gap-6">
+      <div className="px-7 py-4 border-b border-[#232329] bg-[#0C0C0F] shrink-0 flex items-center justify-between space-x-6">
         {selectedInfo.channel && selectedInfo.program ? (
           <>
             <div className="flex items-center min-w-0 flex-1">

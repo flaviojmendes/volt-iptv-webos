@@ -355,7 +355,7 @@ const HorizontalRail: React.FC<HorizontalRailProps> = React.memo(
     return (
       <section className="relative py-3 lg:py-4">
         {/* Rail Header */}
-        <div className="px-4 lg:px-8 mb-2.5 flex items-baseline justify-between gap-3">
+        <div className="px-4 lg:px-8 mb-2.5 flex items-baseline justify-between space-x-3">
           <div className="flex items-baseline space-x-2.5 min-w-0">
             <h2 className="font-tv-display text-base sm:text-lg lg:text-xl text-paper truncate">
               {rail.title}
@@ -859,7 +859,7 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
 
               {/* Hero Editorial Foreground Content */}
               <div className="relative z-20 w-full max-w-3xl px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
-                <div className="flex items-center flex-wrap gap-2 font-tv-mono text-[11px] sm:text-xs">
+                <div className="flex items-center flex-wrap space-x-2 font-tv-mono text-[11px] sm:text-xs">
                   <span className="bg-volt text-ink font-bold uppercase tracking-widest px-2 py-0.5">
                     {kind === 'movie' ? 'VOLT Cinema' : 'VOLT Series'}
                   </span>
@@ -893,7 +893,7 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
                   </div>
                 )}
 
-                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                <div className="mt-5 flex flex-wrap items-center space-x-2.5">
                   <BrutalButton
                     focusId="nf-hero-play"
                     scope={scope}
@@ -1008,7 +1008,7 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
            MODE 2: VIRTUALIZED FULL GENRE / MY LIST GRID (HANDLES 33,000+ ITEMS)
            ==================================================================== */
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="px-4 lg:px-8 py-3 border-b border-[#1D1D23] bg-[#0C0C0F] flex items-center justify-between gap-4 shrink-0">
+          <div className="px-4 lg:px-8 py-3 border-b border-[#1D1D23] bg-[#0C0C0F] flex items-center justify-between space-x-4 shrink-0">
             <div className="flex items-center space-x-3 min-w-0">
               <button
                 type="button"

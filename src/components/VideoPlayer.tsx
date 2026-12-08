@@ -689,7 +689,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
             <div className="w-full max-w-md bg-[#111114] border border-[#3B1822]">
               <div className="h-[2px] w-full bg-[#E11D48]" />
               <div className={compact ? 'p-4' : 'p-6'}>
-                <div className="flex items-center justify-between gap-3 font-tv-mono text-xs">
+                <div className="flex items-center justify-between space-x-3 font-tv-mono text-xs">
                   <span className="text-[#FB7185] uppercase tracking-wider">
                     {status === 'retrying' ? 'Reconnecting' : 'Offline'}
                   </span>
@@ -714,7 +714,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
                   </div>
                 )}
 
-                <div className="mt-4 flex items-center gap-3">
+                <div className="mt-4 flex items-center space-x-3">
                   <div className="flex-1 h-[2px] bg-[#232329]">
                     <div
                       className="h-full bg-[#E11D48] transition-all"

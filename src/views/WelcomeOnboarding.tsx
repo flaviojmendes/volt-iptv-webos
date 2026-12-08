@@ -328,7 +328,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
             </div>
 
             {/* Primary 10-Foot Actions */}
-            <div className="mt-10 flex flex-wrap items-center gap-4">
+            <div className="mt-10 flex flex-wrap items-center space-x-4">
               <BrutalButton
                 focusId="wiz-connect-btn"
                 scope="onboarding-wizard"
@@ -360,7 +360,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
         {/* ================= STEP 2: CONNECT PLAYLIST ================= */}
         {step === 2 && (
           <div className="w-full max-w-5xl">
-            <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-[#232329]">
+            <div className="flex flex-wrap items-end justify-between pb-6 border-b border-[#232329]">
               <div>
                 <div className="font-tv-mono text-xs text-volt uppercase tracking-[0.2em]">
                   Step 02 · Connect Source
@@ -376,7 +376,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                 </h2>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center space-x-2">
                 <BrutalButton
                   focusId="wiz-mode-qr"
                   scope="onboarding-wizard"
@@ -485,7 +485,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <div className="flex flex-wrap items-center space-x-3 pt-1">
                     <BrutalButton
                       focusId="wiz-sync-now"
                       scope="onboarding-wizard"
@@ -527,7 +527,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                   placeholder="http://provider.com/get.php?username=...&type=m3u_plus"
                   onChange={setM3uUrl}
                 />
-                <div className="flex items-center gap-3 pt-2">
+                <div className="flex items-center space-x-3 pt-2">
                   <BrutalButton
                     focusId="wiz-m3u-submit"
                     scope="onboarding-wizard"
@@ -569,7 +569,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                     onChange={handleLocalFileUpload}
                     className="hidden"
                   />
-                  <div className="mt-5 flex flex-wrap justify-center gap-3">
+                  <div className="mt-5 flex flex-wrap justify-center space-x-3">
                     <button
                       type="button"
                       disabled={loading || Boolean(uploadingFileName)}
@@ -618,7 +618,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                     onChange={setXtPass}
                   />
                 </div>
-                <div className="flex items-center gap-3 pt-2">
+                <div className="flex items-center space-x-3 pt-2">
                   <BrutalButton
                     focusId="wiz-xt-submit"
                     scope="onboarding-wizard"
@@ -708,7 +708,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
               </div>
             </div>
 
-            <div className="mt-9 flex flex-wrap items-center gap-3">
+            <div className="mt-9 flex flex-wrap items-center space-x-3">
               <BrutalButton
                 focusId="wiz-start-watching"
                 scope="onboarding-wizard"

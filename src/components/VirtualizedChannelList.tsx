@@ -131,7 +131,7 @@ const ChannelRow: React.FC<ChannelRowProps> = React.memo(
 
           {/* Editorial Channel Title + Quiet Show Title */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between space-x-2">
               <span
                 className="font-tv-display truncate leading-snug focus-ink text-paper"
                 style={{ fontSize: 'var(--text-body)' }}
@@ -148,7 +148,7 @@ const ChannelRow: React.FC<ChannelRowProps> = React.memo(
               </div>
             </div>
 
-            <div className="flex items-center mt-1 gap-3">
+            <div className="flex items-center mt-1 space-x-3">
               <span className="font-tv-mono text-xs text-muted focus-muted truncate flex-1">
                 {epg.current.title}
               </span>

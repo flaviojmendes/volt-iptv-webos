@@ -196,7 +196,7 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onColorPress('RED')}
-          className="flex items-center hover:text-paper cursor-pointer transition-colors"
+          className="bg-transparent border-0 p-0 flex items-center hover:text-paper cursor-pointer transition-colors"
         >
           <span className="w-2 h-2 bg-[#E11D48] inline-block mr-2" />
           <span>{isFavorite ? 'Unfavorite' : 'Favorite'}</span>
@@ -205,7 +205,7 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onColorPress('GREEN')}
-          className="flex items-center hover:text-paper cursor-pointer transition-colors"
+          className="bg-transparent border-0 p-0 flex items-center hover:text-paper cursor-pointer transition-colors"
         >
           <span className="w-2 h-2 bg-volt inline-block mr-2" />
           <span>Guide</span>
@@ -214,7 +214,7 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onColorPress('YELLOW')}
-          className="flex items-center hover:text-paper cursor-pointer transition-colors"
+          className="bg-transparent border-0 p-0 flex items-center hover:text-paper cursor-pointer transition-colors"
         >
           <span className="w-2 h-2 bg-[#F59E0B] inline-block mr-2" />
           <span>Audio &amp; Subs</span>
@@ -223,7 +223,7 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = React.memo(({
         <button
           type="button"
           onClick={() => onColorPress('BLUE')}
-          className="flex items-center hover:text-paper cursor-pointer transition-colors"
+          className="bg-transparent border-0 p-0 flex items-center hover:text-paper cursor-pointer transition-colors"
         >
           <span className="w-2 h-2 bg-[#38BDF8] inline-block mr-2" />
           <span>Search</span>

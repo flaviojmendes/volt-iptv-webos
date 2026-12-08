@@ -315,7 +315,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
 
         {/* Active channel strip on mobile */}
         {currentInfoChannel && (
-          <div className="px-4 py-2.5 flex items-center justify-between gap-3 border-b border-[#1A1A20]">
+          <div className="px-4 py-2.5 flex items-center justify-between space-x-3 border-b border-[#1A1A20]">
             <div className="min-w-0 flex-1">
               <div className="font-tv-display text-sm text-paper truncate">
                 {currentInfoChannel.name}

@@ -329,7 +329,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         {!query && (recentSearches.length > 0 || quickTopics.length > 0) && (
           <div className="px-4 lg:px-7 py-3 border-b border-[#1A1A20] bg-[#0B0B0E] space-y-2.5 shrink-0">
             {recentSearches.length > 0 && (
-              <div className="flex items-center flex-wrap gap-1.5">
+              <div className="flex items-center flex-wrap space-x-1.5">
                 <span className="font-tv-mono text-[11px] text-[#666672] uppercase mr-2">
                   Recent
                 </span>
@@ -350,7 +350,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             )}
 
             {quickTopics.length > 0 && (
-              <div className="flex items-center flex-wrap gap-1.5">
+              <div className="flex items-center flex-wrap space-x-1.5">
                 <span className="font-tv-mono text-[11px] text-[#666672] uppercase mr-2">
                   Topics
                 </span>

@@ -219,8 +219,8 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       {/* LEFT (Mobile full width / Desktop 58%): Saved Playlists + Direct Add */}
       <div className="w-full lg:w-[58%] lg:h-full border-b lg:border-b-0 lg:border-r border-[#232329] p-5 lg:p-7 flex flex-col space-y-6 lg:overflow-y-auto shrink-0">
         {/* Header + Actions */}
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[#1D1D23]">
-          <div>
+        <div className="flex flex-wrap items-end justify-between pb-5 border-b border-[#1D1D23]">
+          <div className="mr-4 mb-2">
             <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">
               Playlists
             </div>
@@ -229,7 +229,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center space-x-2 mb-1">
             {onOpenSetupGuide && (
               <BrutalButton
                 focusId="onboard-guide-btn"
@@ -331,7 +331,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
         {/* Manual Input Form */}
         <div className="pt-2">
-          <div className="flex flex-wrap items-center gap-2 mb-4">
+          <div className="flex flex-wrap items-center space-x-2 mb-4">
             <BrutalButton
               focusId="tab-m3u"
               variant={tab === 'm3u' ? 'volt' : 'dark'}
@@ -555,7 +555,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           </p>
 
           {/* Clean QR Code + Pairing Code */}
-          <div className="mt-6 flex items-center gap-6 bg-[#111114] border border-[#232329] p-5">
+          <div className="mt-6 flex items-center space-x-6 bg-[#111114] border border-[#232329] p-5">
             <div className="bg-paper p-2.5 shrink-0">
               <svg
                 width="156"
