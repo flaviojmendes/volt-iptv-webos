@@ -42,6 +42,63 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     return { progressById: byId, progressByUrl: byUrl };
   }, [watchProgress]);
 
+  // Partition genres ONCE when `movies` changes & detect reused/broken provider fallback posters
+  const {
+    genreGroups,
+    groupByChannelId,
+    movieById,
+    movieByUrl,
+    moviesByGroupId,
+    newReleaseMovies,
+    uhdMovies,
+    brokenLogos,
+  } = useMemo(() => {
+    const { groups, groupByChannelId: map } = buildCleanGroups(movies, 'movie');
+    const byId = new Map<string, Channel>();
+    const byUrl = new Map<string, Channel>();
+    const byGroup = new Map<string, Channel[]>();
+    const recentYear: Channel[] = [];
+    const fourK: Channel[] = [];
+    const logoCounts = new Map<string, number>();
+
+    for (let i = 0; i < movies.length; i++) {
+      const m = movies[i];
+      const gId = map.get(m.id) || 'general';
+      byId.set(m.id, m);
+      byUrl.set(m.url, m);
+      if (m.logo) {
+        logoCounts.set(m.logo, (logoCounts.get(m.logo) || 0) + 1);
+      }
+
+      let bucket = byGroup.get(gId);
+      if (!bucket) {
+        bucket = [];
+        byGroup.set(gId, bucket);
+      }
+      bucket.push(m);
+
+      const yearNum = m.year ? parseInt(m.year, 10) : 0;
+      if (yearNum >= 2025 && recentYear.length < 80) recentYear.push(m);
+      if (fourK.length < 80 && (RE_4K.test(m.name) || RE_4K.test(m.group))) fourK.push(m);
+    }
+
+    const badLogos = new Set<string>();
+    logoCounts.forEach((cnt, url) => {
+      if (cnt >= 3) badLogos.add(url);
+    });
+
+    return {
+      genreGroups: groups,
+      groupByChannelId: map,
+      movieById: byId,
+      movieByUrl: byUrl,
+      moviesByGroupId: byGroup,
+      newReleaseMovies: recentYear,
+      uhdMovies: fourK,
+      brokenLogos: badLogos,
+    };
+  }, [movies]);
+
   const toCatalogItem = useCallback(
     (m: Channel, gId: string): CatalogItem => {
       const cleanGrp = cleanGroupLabel(m.group, 'movie');
@@ -61,7 +118,7 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
         title: m.name,
         group: cleanGrp,
         groupId: gId,
-        logo: m.logo,
+        logo: m.logo && !brokenLogos.has(m.logo) ? m.logo : undefined,
         year: m.year,
         badge,
         metaLine: [m.year, cleanGrp, m.format.toUpperCase()].filter(Boolean).join(' · '),
@@ -71,47 +128,8 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
         resumeLabel: prog ? formatTimeLeft(prog.positionSec, prog.durationSec) : undefined,
       };
     },
-    [progressById, progressByUrl]
+    [progressById, progressByUrl, brokenLogos]
   );
-
-  // Partition genres ONCE when `movies` changes (zero eager 50K CatalogItem allocation!)
-  const { genreGroups, groupByChannelId, movieById, movieByUrl, moviesByGroupId, newReleaseMovies, uhdMovies } =
-    useMemo(() => {
-      const { groups, groupByChannelId: map } = buildCleanGroups(movies, 'movie');
-      const byId = new Map<string, Channel>();
-      const byUrl = new Map<string, Channel>();
-      const byGroup = new Map<string, Channel[]>();
-      const recentYear: Channel[] = [];
-      const fourK: Channel[] = [];
-
-      for (let i = 0; i < movies.length; i++) {
-        const m = movies[i];
-        const gId = map.get(m.id) || 'general';
-        byId.set(m.id, m);
-        byUrl.set(m.url, m);
-
-        let bucket = byGroup.get(gId);
-        if (!bucket) {
-          bucket = [];
-          byGroup.set(gId, bucket);
-        }
-        bucket.push(m);
-
-        const yearNum = m.year ? parseInt(m.year, 10) : 0;
-        if (yearNum >= 2025 && recentYear.length < 80) recentYear.push(m);
-        if (fourK.length < 80 && (RE_4K.test(m.name) || RE_4K.test(m.group))) fourK.push(m);
-      }
-
-      return {
-        genreGroups: groups,
-        groupByChannelId: map,
-        movieById: byId,
-        movieByUrl: byUrl,
-        moviesByGroupId: byGroup,
-        newReleaseMovies: recentYear,
-        uhdMovies: fourK,
-      };
-    }, [movies]);
 
   const { continueWatchingItems, favoriteItems } = useMemo(() => {
     const cw: CatalogItem[] = [];

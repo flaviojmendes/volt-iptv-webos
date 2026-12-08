@@ -151,9 +151,9 @@ const CatalogThumbCard: React.FC<CatalogThumbCardProps> = React.memo(
           isTrailerActive ? 'scale-[1.04] z-30 border-volt' : 'hover:scale-[1.03] hover:z-20 hover:border-[#4A4A56]'
         } ${className}`}
       >
-        {/* 16:9 Widescreen Thumbnail Surface */}
+        {/* 16:9 Widescreen Thumbnail Surface (explicit heights for LG webOS Chromium 53-87 compatibility) */}
         <div
-          className="relative w-full aspect-video overflow-hidden flex items-center justify-center"
+          className="relative w-full h-[120px] sm:h-[140px] lg:h-[152px] shrink-0 overflow-hidden flex items-center justify-center"
           style={{ background: backdropGradient }}
         >
           {/* Base Artwork or Editorial Fallback Poster */}
@@ -164,18 +164,18 @@ const CatalogThumbCard: React.FC<CatalogThumbCardProps> = React.memo(
               loading="lazy"
               decoding="async"
               onError={() => setImgErr(true)}
-              className="w-full h-full object-cover"
+              className="absolute inset-0 w-full h-full object-cover object-center"
             />
           ) : (
-            <div className="w-full h-full p-4 flex flex-col justify-between relative">
-              <div className="flex items-center justify-between font-tv-mono text-[10px] text-white/40 uppercase tracking-widest">
+            <div className="w-full h-full p-3.5 flex flex-col justify-between relative">
+              <div className="flex items-center justify-between font-tv-mono text-[10px] text-white/45 uppercase tracking-widest">
                 <span className="truncate pr-2">{item.group}</span>
                 {item.year && <span>{item.year}</span>}
               </div>
-              <div className="font-tv-display text-base sm:text-lg text-paper/90 leading-tight line-clamp-2 pr-2">
+              <div className="font-tv-display text-sm sm:text-base text-paper/95 leading-tight line-clamp-2 pr-2">
                 {item.title}
               </div>
-              <div className="h-[2px] w-8 bg-volt/60" />
+              <div className="h-[2px] w-7 bg-volt/70" />
             </div>
           )}
 
@@ -390,7 +390,7 @@ const HorizontalRail: React.FC<HorizontalRailProps> = React.memo(
           <div
             ref={scrollerRef}
             onScroll={handleRailScroll}
-            className="no-scrollbar flex items-stretch gap-3 lg:gap-4 overflow-x-auto px-4 lg:px-8 py-1.5"
+            className="no-scrollbar flex items-start space-x-3 lg:space-x-4 overflow-x-auto px-4 lg:px-8 py-1.5"
           >
             {renderedItems.map((item, idx) => {
               const cardFocusId = `nf-r${railIndex}-c${idx}-${item.id}`;
@@ -434,7 +434,7 @@ const HorizontalRail: React.FC<HorizontalRailProps> = React.memo(
                     }
                     return false;
                   }}
-                  className="w-[210px] sm:w-[250px] lg:w-[290px] xl:w-[310px] shrink-0"
+                  className="w-[214px] sm:w-[248px] lg:w-[270px] shrink-0"
                 />
               );
             })}
@@ -509,7 +509,7 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
   const [gridScrollTop, setGridScrollTop] = useState(0);
   const [gridViewportH, setGridViewportH] = useState(600);
   const [gridCols, setGridCols] = useState<number>(() => getGridCols());
-  const [gridRowHeight, setGridRowHeight] = useState<number>(256);
+  const [gridRowHeight, setGridRowHeight] = useState<number>(226);
   const pendingFocusRef = useRef<string | null>(null);
 
   const clearPreviewTimer = useCallback(() => {
@@ -630,14 +630,10 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
     if (!el) return;
     const measure = () => {
       const cols = getGridCols();
-      const padX = window.innerWidth >= 1024 ? 64 : 32;
-      const gap = window.innerWidth >= 1024 ? 16 : 12;
-      const availW = Math.max(240, (el.clientWidth || window.innerWidth) - padX - (cols - 1) * gap);
-      const cardW = availW / cols;
-      const thumbH = Math.round(cardW * (9 / 16));
+      const thumbH = window.innerWidth >= 1024 ? 152 : window.innerWidth >= 640 ? 140 : 120;
       setGridViewportH(el.clientHeight || 600);
       setGridCols(cols);
-      setGridRowHeight(Math.max(175, thumbH + 74));
+      setGridRowHeight(thumbH + 74);
     };
     measure();
     el.scrollTop = 0;

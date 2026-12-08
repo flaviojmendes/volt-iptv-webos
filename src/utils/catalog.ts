@@ -539,7 +539,6 @@ function createSeriesAccumulator() {
   const showMap = new Map<string, InternalShowBuilder>();
   const showOrder: string[] = [];
   const titleKeyCache = new Map<string, string>();
-  const logoToShowKey = new Map<string, string>();
   const groupInfoCache = new Map<string, { label: string; key: string }>();
 
   const addEpisode = (ch: Channel) => {
@@ -581,17 +580,6 @@ function createSeriesAccumulator() {
       titleKeyCache.set(showTitle, showKey);
     }
 
-    // Poster-based condensation: in m3u_plus playlists, all episodes of a show share the exact same
-    // TMDB poster URL even when episode titles differ (prevents duplicate show cards like "Toc Toc" x6!)
-    const validPoster =
-      ch.logo && ch.logo.length > 24 && !GENERIC_LOGO_RE.test(ch.logo) ? ch.logo : undefined;
-    if (!showMap.has(showKey) && validPoster) {
-      const existingByLogo = logoToShowKey.get(validPoster);
-      if (existingByLogo && showMap.has(existingByLogo)) {
-        showKey = existingByLogo;
-      }
-    }
-
     let entry = showMap.get(showKey);
     if (!entry) {
       const rawGrp = ch.group || '';
@@ -614,21 +602,9 @@ function createSeriesAccumulator() {
       };
       showMap.set(showKey, entry);
       showOrder.push(showKey);
-      if (validPoster && !logoToShowKey.has(validPoster)) {
-        logoToShowKey.set(validPoster, showKey);
-      }
     } else {
-      if (!entry.logo && ch.logo) {
-        entry.logo = ch.logo;
-        if (validPoster && !logoToShowKey.has(validPoster)) {
-          logoToShowKey.set(validPoster, showKey);
-        }
-      }
+      if (!entry.logo && ch.logo) entry.logo = ch.logo;
       if (!entry.year && year) entry.year = year;
-      // Prefer shorter clean title when condensing poster-matched episodes
-      if (showTitle.length >= 2 && showTitle.length < entry.title.length) {
-        entry.title = showTitle;
-      }
     }
 
     let epList = entry.seasonsMap.get(seasonNum);
@@ -637,7 +613,6 @@ function createSeriesAccumulator() {
       entry.seasonsMap.set(seasonNum, epList);
     }
 
-    // If condensed episodes didn't have an explicit episode number, number them sequentially (1, 2, 3...)
     const finalEpNum = !hadExplicitEp && epList.length > 0 ? epList.length + 1 : epNum;
 
     epList.push({
@@ -652,6 +627,16 @@ function createSeriesAccumulator() {
     const groupOrder: string[] = [];
     const groupLabels = new Map<string, string>();
     const groupCounts = new Map<string, number>();
+
+    // Detect broken/reused provider fallback poster URLs (e.g. same "Toc Toc" or generic poster
+    // stamped onto dozens of unrelated shows in m3u_plus exports). A real show poster is unique to 1 show.
+    const logoUsageCount = new Map<string, number>();
+    for (let i = 0; i < showOrder.length; i++) {
+      const logo = showMap.get(showOrder[i])!.logo;
+      if (logo) {
+        logoUsageCount.set(logo, (logoUsageCount.get(logo) || 0) + 1);
+      }
+    }
 
     const shows: SeriesShow[] = new Array(showOrder.length);
 
@@ -677,11 +662,18 @@ function createSeriesAccumulator() {
         groupCounts.set(entry.groupKey, (groupCounts.get(entry.groupKey) || 0) + 1);
       }
 
+      const safeLogo =
+        entry.logo &&
+        !GENERIC_LOGO_RE.test(entry.logo) &&
+        (logoUsageCount.get(entry.logo) || 0) === 1
+          ? entry.logo
+          : undefined;
+
       shows[i] = {
         id: entry.id,
         title: entry.title,
         group: entry.group,
-        logo: entry.logo,
+        logo: safeLogo,
         year: entry.year,
         seasons,
         totalEpisodes,

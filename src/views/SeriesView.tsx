@@ -58,7 +58,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
     const epId = episode.channel.id;
     const [imgErr, setImgErr] = useState(false);
     const [playing, setPlaying] = useState(false);
-    const thumb = episode.channel.logo || showLogo;
+    const thumb = showLogo;
 
     useEffect(() => {
       if (!isTrailerActive) setPlaying(false);
@@ -84,8 +84,8 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
           isTrailerActive ? 'border-volt bg-[#15151A]' : 'border-[#232329] hover:border-[#3F3F4A]'
         }`}
       >
-        {/* 16:9 Episode Thumbnail -> Morphs into Live Preview */}
-        <div className="relative w-full sm:w-52 lg:w-60 aspect-video shrink-0 bg-[#0C0C0F] overflow-hidden flex items-center justify-center">
+        {/* 16:9 Episode Thumbnail -> Morphs into Live Preview (explicit height for webOS Chromium) */}
+        <div className="relative w-full h-[140px] sm:w-52 sm:h-[118px] lg:w-60 lg:h-[134px] shrink-0 bg-[#0C0C0F] overflow-hidden flex items-center justify-center">
           {thumb && !imgErr ? (
             <img
               src={thumb}
@@ -93,7 +93,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
               loading="lazy"
               decoding="async"
               onError={() => setImgErr(true)}
-              className="w-full h-full object-cover opacity-80"
+              className="absolute inset-0 w-full h-full object-cover object-center opacity-80"
             />
           ) : (
             <div className="w-full h-full bg-gradient-to-br from-[#181822] via-[#111117] to-[#09090B] flex flex-col items-center justify-center p-3">
@@ -705,13 +705,23 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     );
   }
 
+  // Pick a real featured show (with valid unique artwork & multiple episodes) for the Hero Spotlight
+  const heroSeedItems = useMemo(() => {
+    if (continueWatchingItems.length > 0) return [continueWatchingItems[0]];
+    const featured =
+      catalogItems.find((item) => Boolean(item.logo) && (showById.get(item.id)?.totalEpisodes || 0) >= 2) ||
+      catalogItems.find((item) => (showById.get(item.id)?.totalEpisodes || 0) >= 2) ||
+      catalogItems[0];
+    return featured ? [featured] : [];
+  }, [continueWatchingItems, catalogItems, showById]);
+
   // ==========================================================================
   // STAGE 1: NETFLIX TV SERIES BROWSE CATALOG
   // ==========================================================================
   return (
     <NetflixCatalog
       kind="series"
-      allItems={continueWatchingItems.length > 0 ? [continueWatchingItems[0], ...catalogItems] : catalogItems}
+      allItems={heroSeedItems}
       genreGroups={groups}
       rails={rails}
       favoritesSet={favoritesSet}
