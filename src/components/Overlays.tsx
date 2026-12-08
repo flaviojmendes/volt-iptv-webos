@@ -59,6 +59,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
   const navItems: Array<{ view: AppView; label: string; count?: number }> = [
     { view: 'home', label: 'Home' },
     { view: 'live', label: 'Live TV', count: liveCount > 0 ? liveCount : undefined },
+    { view: 'mosaic', label: 'Mosaic' },
     { view: 'movies', label: 'Movies', count: movieCount > 0 ? movieCount : undefined },
     { view: 'series', label: 'Series', count: seriesShowCount > 0 ? seriesShowCount : undefined },
     { view: 'epg', label: 'Guide' },
@@ -123,16 +124,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
         })}
       </nav>
 
-      {/* Quiet Monospace Clock (+ Sync Portal link on mobile web) */}
+      {/* Quiet Monospace Clock */}
       <div className="flex items-center space-x-3 shrink-0">
-        {typeof window !== 'undefined' && window.location.pathname.startsWith('/watch') && (
-          <a
-            href="/"
-            className="lg:hidden font-tv-mono text-[11px] text-volt border border-[#2C2C35] px-2 py-0.5"
-          >
-            TV Sync
-          </a>
-        )}
         <LiveClock className="font-tv-mono text-xs lg:text-base text-muted font-medium" />
       </div>
     </header>

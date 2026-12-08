@@ -36,6 +36,7 @@ interface LiveTVViewProps {
   onHideGroup?: (groupId: string, label: string) => void;
   onRequestUnlockGroup?: (groupId: string, label: string, onUnlocked: () => void) => void;
   onAutoFallbackNeeded?: (failedChannel: Channel) => boolean;
+  onAddToMosaic?: (channel: Channel) => void;
   onCastToTv?: (channel: Channel) => void;
   onTuneChannel: (channel: Channel, goFullscreen: boolean) => void;
   onToggleFavorite: (channel: Channel) => void;
@@ -119,6 +120,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   onHideGroup,
   onRequestUnlockGroup,
   onAutoFallbackNeeded,
+  onAddToMosaic,
   onCastToTv,
   onTuneChannel,
   onToggleFavorite,
@@ -693,7 +695,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                 </div>
               </div>
 
-              <div className={`mt-4 pt-4 border-t border-[#1D1D23] grid ${onCastToTv ? 'grid-cols-4' : 'grid-cols-3'} gap-2.5 shrink-0`}>
+              <div className={`mt-4 pt-4 border-t border-[#1D1D23] grid ${onAddToMosaic ? 'grid-cols-4' : 'grid-cols-3'} gap-2 shrink-0`}>
                 <BrutalButton
                   focusId="preview-watch-btn"
                   scope={scope}
@@ -703,15 +705,15 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                 >
                   Watch
                 </BrutalButton>
-                {onCastToTv && (
+                {onAddToMosaic && (
                   <BrutalButton
-                    focusId="preview-cast-btn"
+                    focusId="preview-mosaic-btn"
                     scope={scope}
                     variant="dark"
-                    onPress={() => onCastToTv(previewChannel || currentInfoChannel)}
+                    onPress={() => onAddToMosaic(previewChannel || currentInfoChannel)}
                     className="py-2.5 text-xs md:text-sm justify-center"
                   >
-                    📺 TV
+                    ⊞ Mosaic
                   </BrutalButton>
                 )}
                 <BrutalButton
@@ -721,7 +723,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                   onPress={() => onToggleFavorite(currentInfoChannel)}
                   className="py-2.5 text-xs md:text-sm justify-center"
                 >
-                  {favoritesSet.has(currentInfoChannel.id) ? '★ Saved' : '☆ Favorite'}
+                  {favoritesSet.has(currentInfoChannel.id) ? '★ Saved' : '☆ Fav'}
                 </BrutalButton>
                 <BrutalButton
                   focusId="preview-epg-btn"

@@ -27,6 +27,7 @@ interface VideoPlayerProps {
   aspectRatio: AspectRatioMode;
   muted?: boolean;
   compact?: boolean;
+  hideMutedBadge?: boolean;
   /** Saved VOD timestamp (seconds) to automatically resume from on loadedmetadata */
   initialPositionSec?: number;
   preferredAudioLang?: string | null;
@@ -66,6 +67,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       aspectRatio,
       muted = false,
       compact = false,
+      hideMutedBadge = false,
       initialPositionSec = 0,
       preferredAudioLang = null,
       preferredSubtitleLang = null,
@@ -850,7 +852,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         )}
 
         {/* Subtle Muted Indicator */}
-        {status === 'playing' && isMutedLocal && (
+        {status === 'playing' && isMutedLocal && !hideMutedBadge && (
           <button
             type="button"
             onClick={(e) => {

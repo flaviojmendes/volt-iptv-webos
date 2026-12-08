@@ -45,6 +45,7 @@ interface FullscreenPlayerViewProps {
   onPreviousChannel?: () => void;
   onPlayNextEpisode?: (nextChannel: Channel) => void;
   onMinimizeToMiniPlayer?: () => void;
+  onOpenMosaicWithChannel?: (channel: Channel) => void;
   onProgressSave?: (channel: Channel, positionSec: number, durationSec: number) => void;
   onResumed?: (positionSec: number) => void;
   onToggleFavorite: () => void;
@@ -80,6 +81,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   onPreviousChannel,
   onPlayNextEpisode,
   onMinimizeToMiniPlayer,
+  onOpenMosaicWithChannel,
   onProgressSave,
   onResumed,
   onToggleFavorite,
@@ -597,6 +599,17 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                   className="px-3.5 py-2 text-xs md:text-sm"
                 >
                   ▣ Mini
+                </BrutalButton>
+              )}
+              {!isVod && onOpenMosaicWithChannel && (
+                <BrutalButton
+                  focusId="osd-btn-mosaic"
+                  scope={scope}
+                  variant="default"
+                  onPress={() => onOpenMosaicWithChannel(channel)}
+                  className="px-3.5 py-2 text-xs md:text-sm"
+                >
+                  ⊞ Mosaic
                 </BrutalButton>
               )}
               <BrutalButton

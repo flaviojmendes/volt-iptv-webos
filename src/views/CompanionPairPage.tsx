@@ -344,12 +344,6 @@ export const CompanionPairPage: React.FC = () => {
                   {storageMode === 'redis' ? '● Redis Connected' : '● Cache Relay'}
                 </span>
               )}
-              <a
-                href={activeCode ? `/watch?code=${encodeURIComponent(activeCode)}` : '/watch'}
-                className="bg-volt text-ink px-4 py-1.5 font-tv-display text-xs sm:text-sm font-semibold hover:bg-paper transition-colors inline-flex items-center"
-              >
-                ▶ Open Web Player
-              </a>
             </div>
           </div>
 
@@ -357,14 +351,7 @@ export const CompanionPairPage: React.FC = () => {
             LG TV Playlist Sync Portal
           </h1>
           <p className="text-xs sm:text-sm text-muted mt-1.5 leading-relaxed">
-            Pair your LG Smart TV by its Device Code to push M3U links, .m3u files, or Xtream credentials without typing on your remote — or{' '}
-            <a
-              href={activeCode ? `/watch?code=${encodeURIComponent(activeCode)}` : '/watch'}
-              className="text-volt underline underline-offset-4 hover:text-paper"
-            >
-              watch directly in the Web Player
-            </a>
-            .
+            Pair your LG Smart TV by its Device Code to push M3U links, .m3u files, or Xtream credentials without typing on your remote.
           </p>
         </header>
 
@@ -495,19 +482,16 @@ export const CompanionPairPage: React.FC = () => {
             </div>
           )}
 
-          {/* Companion Remote Control & Search-to-Cast Bar */}
+          {/* Companion Remote Control Bar */}
           {device && activeCode && (
             <div className="bg-[#0B0B0E] border border-[#26262E] p-3.5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-tv-mono text-[11px] text-volt uppercase tracking-widest">
-                  📺 TV Remote &amp; Cast
+                  📺 LG TV Remote Control
                 </span>
-                <a
-                  href={`/watch?code=${encodeURIComponent(activeCode)}&view=search`}
-                  className="bg-volt text-ink px-3 py-1 font-tv-display text-xs font-semibold hover:bg-paper transition-colors"
-                >
-                  🔍 Search &amp; Play on TV →
-                </a>
+                <span className="font-tv-mono text-[10px] text-muted">
+                  Instant cloud relay
+                </span>
               </div>
               <div className="grid grid-cols-4 gap-2">
                 <button

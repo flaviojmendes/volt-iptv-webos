@@ -1,7 +1,7 @@
 export type StreamFormat = 'hls' | 'ts' | 'mp4' | 'unknown';
 export type ContentKind = 'live' | 'movie' | 'series';
 export type AspectRatioMode = '16:9' | 'fill' | '4:3' | 'original';
-export type AppView = 'home' | 'onboarding' | 'live' | 'movies' | 'series' | 'epg' | 'search';
+export type AppView = 'home' | 'onboarding' | 'live' | 'mosaic' | 'movies' | 'series' | 'epg' | 'search';
 
 export interface SubtitleStyle {
   size: 'sm' | 'md' | 'lg';

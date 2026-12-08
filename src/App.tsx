@@ -82,6 +82,11 @@ import { HomeView } from './views/HomeView';
 import { OnboardingView } from './views/OnboardingView';
 import { WelcomeOnboarding } from './views/WelcomeOnboarding';
 import { LiveTVView } from './views/LiveTVView';
+import {
+  loadSavedMosaicSlotIds,
+  MosaicView,
+  saveMosaicSlotIds,
+} from './views/MosaicView';
 import { MoviesView } from './views/MoviesView';
 import { SeriesView } from './views/SeriesView';
 import { FullscreenPlayerView, NextEpisodeInfo } from './views/FullscreenPlayerView';
@@ -131,6 +136,8 @@ interface AppShellProps {
   trendingData: TrendingCatalogData | null;
   activeChannel: Channel | null;
   miniPlayerChannel: Channel | null;
+  mosaicSlotIds: string[];
+  mosaicPickerOpen: boolean;
   hasPreviousChannel: boolean;
   nextEpisodeInfo: NextEpisodeInfo | null;
   activeResumeSec: number;
@@ -177,6 +184,9 @@ interface AppShellProps {
   onChangeSubtitleStyle: (style: SubtitleStyle) => void;
   onMinimizeFullscreen: () => void;
   onMinimizeToMiniPlayer: () => void;
+  onChangeMosaicSlotIds: (nextIds: string[]) => void;
+  onSetMosaicPickerOpen: (open: boolean) => void;
+  onAddToMosaic: (channel: Channel) => void;
   onCloseMiniPlayer: () => void;
   onExpandMiniPlayer: () => void;
   onPreviousChannel: () => void;
@@ -353,6 +363,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 onHideGroup={props.onHideGroup}
                 onRequestUnlockGroup={props.onRequestUnlockGroup}
                 onAutoFallbackNeeded={props.onAutoFallbackNeeded}
+                onAddToMosaic={props.onAddToMosaic}
                 onCastToTv={props.onCastToTv}
                 onTuneChannel={(ch, goFs) => {
                   if (ch.kind === 'movie') {
@@ -365,6 +376,25 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 onOpenEpg={() => props.onSelectView('epg')}
                 onTelemetryChange={props.onTelemetryChange}
                 onTracksChange={props.onTracksChange}
+                scope="root"
+              />
+            )}
+
+            {props.activeView === 'mosaic' && (
+              <MosaicView
+                channels={
+                  props.displayLiveChannels.length > 0 ? props.displayLiveChannels : props.channels
+                }
+                epgMap={props.epgMap}
+                nowMs={props.nowMs}
+                favoritesSet={props.favoritesSet}
+                recentChannelIds={props.recentChannelIds}
+                aspectRatio={props.settings.aspectRatio}
+                slotIds={props.mosaicSlotIds}
+                onChangeSlotIds={props.onChangeMosaicSlotIds}
+                onWatchFullscreen={(ch) => props.onTuneChannel(ch, true)}
+                pickerOpen={props.mosaicPickerOpen}
+                onSetPickerOpen={props.onSetMosaicPickerOpen}
                 scope="root"
               />
             )}
@@ -447,9 +477,9 @@ const AppShell: React.FC<AppShellProps> = (props) => {
               />
             )}
 
-            {/* Floating Live TV Mini-Player while browsing non-Live tabs */}
+            {/* Floating Live TV Mini-Player while browsing non-Live/non-Mosaic tabs */}
             </div>
-            {props.miniPlayerChannel && props.activeView !== 'live' && (
+            {props.miniPlayerChannel && props.activeView !== 'live' && props.activeView !== 'mosaic' && (
               <MiniPlayer
                 channel={props.miniPlayerChannel}
                 aspectRatio={props.settings.aspectRatio}
@@ -490,6 +520,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           onPreviousChannel={props.onPreviousChannel}
           onPlayNextEpisode={(nextEpCh) => props.onTuneChannel(nextEpCh, true)}
           onMinimizeToMiniPlayer={props.onMinimizeToMiniPlayer}
+          onOpenMosaicWithChannel={props.onAddToMosaic}
           onProgressSave={props.onSaveWatchProgress}
           onResumed={props.onResumedPlayback}
           onToggleFavorite={() => props.onToggleFavorite(props.activeChannel)}
@@ -605,6 +636,8 @@ export const App: React.FC = () => {
   const [selectedSeriesShow, setSelectedSeriesShow] = useState<SeriesShow | null>(null);
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [miniPlayerChannel, setMiniPlayerChannel] = useState<Channel | null>(null);
+  const [mosaicSlotIds, setMosaicSlotIds] = useState<string[]>(() => loadSavedMosaicSlotIds());
+  const [mosaicPickerOpen, setMosaicPickerOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [osdVisible, setOsdVisible] = useState<boolean>(true);
   const [audioModalOpen, setAudioModalOpen] = useState<boolean>(false);
@@ -1950,10 +1983,32 @@ export const App: React.FC = () => {
     });
   }, [showToast]);
 
+  const handleChangeMosaicSlotIds = useCallback((nextIds: string[]) => {
+    setMosaicSlotIds(nextIds);
+    saveMosaicSlotIds(nextIds);
+  }, []);
+
+  const handleAddToMosaic = useCallback(
+    (ch: Channel) => {
+      setMosaicSlotIds((prev) => {
+        const cleaned = prev.filter((id) => id && id !== ch.id);
+        const next = [ch.id, ...cleaned].slice(0, 4);
+        saveMosaicSlotIds(next);
+        return next;
+      });
+      setIsFullscreen(false);
+      setMiniPlayerChannel(null);
+      setActiveView('mosaic');
+      showToast(`⊞ Added "${ch.name}" to Mosaic`);
+    },
+    [showToast]
+  );
+
   const handleSelectView = useCallback(
     (view: AppView) => {
       setIsFullscreen(false);
-      if (view === 'live') setMiniPlayerChannel(null);
+      setMosaicPickerOpen(false);
+      if (view === 'live' || view === 'mosaic') setMiniPlayerChannel(null);
       if (view !== 'series') setSelectedSeriesShow(null);
       if (view !== 'movies') setSelectedMovie(null);
       if (view !== 'onboarding' && channels.length === 0) {
@@ -2022,6 +2077,10 @@ export const App: React.FC = () => {
         setPersonModalName(null);
         return;
       }
+      if (mosaicPickerOpen) {
+        setMosaicPickerOpen(false);
+        return;
+      }
       if (showWizard) {
         if (channels.length > 0) {
           setShowWizard(false);
@@ -2057,6 +2116,7 @@ export const App: React.FC = () => {
       pinModal.open,
       trailerModal.open,
       personModalName,
+      mosaicPickerOpen,
       showWizard,
       channels.length,
       audioModalOpen,
@@ -2085,6 +2145,8 @@ export const App: React.FC = () => {
     ? 'trailer-modal'
     : personModalName
     ? 'person-modal'
+    : mosaicPickerOpen
+    ? 'mosaic-picker'
     : audioModalOpen
     ? 'audio-modal'
     : showWizard
@@ -2168,6 +2230,8 @@ export const App: React.FC = () => {
         trendingData={trendingData}
         activeChannel={activeChannel}
         miniPlayerChannel={miniPlayerChannel}
+        mosaicSlotIds={mosaicSlotIds}
+        mosaicPickerOpen={mosaicPickerOpen}
         hasPreviousChannel={Boolean(previousLiveChannel)}
         nextEpisodeInfo={nextEpisodeInfo}
         activeResumeSec={activeResumeSec}
@@ -2241,6 +2305,9 @@ export const App: React.FC = () => {
           setIsFullscreen(false);
         }}
         onMinimizeToMiniPlayer={handleMinimizeToMiniPlayer}
+        onChangeMosaicSlotIds={handleChangeMosaicSlotIds}
+        onSetMosaicPickerOpen={setMosaicPickerOpen}
+        onAddToMosaic={handleAddToMosaic}
         onCloseMiniPlayer={() => setMiniPlayerChannel(null)}
         onExpandMiniPlayer={() => {
           if (miniPlayerChannel) {
