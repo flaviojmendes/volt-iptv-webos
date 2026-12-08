@@ -102,6 +102,7 @@ const MovieCard: React.FC<MovieCardProps> = React.memo(
               alt={movie.name}
               onError={() => setImgErr(true)}
               loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
           ) : (
@@ -150,21 +151,30 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
   const [cols, setCols] = useState<number>(() => getGridCols());
   const pendingFocusRef = useRef<string | null>(null);
 
-  const { systemGroups, genreGroups, groupByChannelId } = useMemo(() => {
+  const { genreGroups, groupByChannelId, movieIdSet } = useMemo(() => {
     const { groups, groupByChannelId: map } = buildCleanGroups(movies, 'movie');
-    const movieIds = new Set(movies.map((m) => m.id));
-    const favCount = movies.reduce((a, m) => a + (favoritesSet.has(m.id) ? 1 : 0), 0);
-    const recCount = recentChannelIds.filter((id) => movieIds.has(id)).length;
-    return {
-      systemGroups: [
-        { id: 'ALL', label: 'All Movies', count: movies.length },
-        { id: 'FAVORITES', label: 'Favorites', count: favCount },
-        { id: 'RECENT', label: 'Recent', count: recCount },
-      ],
-      genreGroups: groups,
-      groupByChannelId: map,
-    };
-  }, [movies, favoritesSet, recentChannelIds]);
+    const ids = new Set<string>();
+    for (let i = 0; i < movies.length; i++) ids.add(movies[i].id);
+    return { genreGroups: groups, groupByChannelId: map, movieIdSet: ids };
+  }, [movies]);
+
+  const systemGroups = useMemo(() => {
+    let favCount = 0;
+    if (favoritesSet.size > 0) {
+      favoritesSet.forEach((id) => {
+        if (movieIdSet.has(id)) favCount++;
+      });
+    }
+    let recCount = 0;
+    for (let i = 0; i < recentChannelIds.length; i++) {
+      if (movieIdSet.has(recentChannelIds[i])) recCount++;
+    }
+    return [
+      { id: 'ALL', label: 'All Movies', count: movies.length },
+      { id: 'FAVORITES', label: 'Favorites', count: favCount },
+      { id: 'RECENT', label: 'Recent', count: recCount },
+    ];
+  }, [movies.length, favoritesSet, recentChannelIds, movieIdSet]);
 
   const filteredMovies = useMemo(() => {
     if (selectedGenre === 'ALL') return movies;

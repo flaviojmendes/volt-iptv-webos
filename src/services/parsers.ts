@@ -1,55 +1,103 @@
 import { Channel, ContentKind, StreamFormat, XtreamCredentials } from '../types/iptv';
 import { classifyBareLiveChannel, extractYearFromTitle, parseEpisodeMetadata } from '../utils/catalog';
 
+// ============================================================================
+// PRE-COMPILED MODULE-LEVEL REGEXPS (ZERO PER-LINE REGEXP COMPILATION)
+// ============================================================================
+
+const EXPLICIT_LIVE_GROUP_RE =
+  /^(?:[►▶★•\s]*)(?:canais?|tv(?:\s+ao\s+vivo)?|live(?:\s+tv)?|ao\s+vivo)\b/i;
+const VOD_EXT_RE = /\.(?:mp4|mkv|m4v|avi|webm)$/;
+const SERIES_VOD_GROUP_RE = /(?:s[eé]ries?|novela|dorama|anime|temporada|episode)/i;
+const SERIES_FALLBACK_GROUP_RE =
+  /(?:^|[\s|:\-/])(?:s[eé]ries?|novelas?|doramas?|animes?|shows?)(?:$|[\s|:\-/])/i;
+const MOVIE_FALLBACK_GROUP_RE =
+  /(?:^|[\s|:\-/])(?:filmes?|movies?|vod|lan[cç]amentos?)(?:$|[\s|:\-/])/i;
+
+const ATTR_PAIR_RE = /([a-z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,"']+))/gi;
+const QUOTE_EDGE_RE = /^["']+|["']+$/g;
+const MULTI_SPACE_RE = /\s+/g;
+
+const SUB_TAG_RE = /\[L\]|\bLEG\b/i;
+const M3U_TYPE_RE = /([?&]type=)m3u(?=(&|$))/i;
+const OUTPUT_TS_RE = /([?&]output=)ts(?=(&|$))/i;
+const HTTP_PROTO_RE = /^https?:\/\//i;
+const STREAM_PROTO_RE = /^(?:https?|rtmp|rtsp):\/\//i;
+
+const BRACKET_GROUP_RE = /^\[([^\]]{2,28})\]\s+\S/;
+const PIPE_GROUP_RE = /^([^|]{2,28})\s*\|\s+\S/;
+const COLON_GROUP_RE = /^([A-Za-zÀ-ÿ0-9 &/-]{2,20}):\s+\S/;
+
+function stripQueryLower(url: string): string {
+  const qIdx = url.indexOf('?');
+  return (qIdx >= 0 ? url.slice(0, qIdx) : url).toLowerCase();
+}
+
 export function detectStreamFormat(url: string): StreamFormat {
-  const lower = url.split('?')[0].toLowerCase();
-  if (lower.endsWith('.m3u8') || lower.includes('/hls/') || lower.includes('m3u8')) {
+  const lower = stripQueryLower(url);
+  if (lower.endsWith('.m3u8') || lower.indexOf('/hls/') !== -1 || lower.indexOf('m3u8') !== -1) {
     return 'hls';
   }
-  if (lower.endsWith('.mp4') || lower.endsWith('.m4v') || lower.endsWith('.webm') || lower.endsWith('.mkv')) {
+  if (
+    lower.endsWith('.mp4') ||
+    lower.endsWith('.m4v') ||
+    lower.endsWith('.webm') ||
+    lower.endsWith('.mkv')
+  ) {
     return 'mp4';
   }
   return 'ts';
 }
 
-function detectContentKind(group: string, url: string, name: string): ContentKind {
-  const g = group.toLowerCase();
-  const u = url.split('?')[0].toLowerCase();
-  const hasEpisodeTag = Boolean(parseEpisodeMetadata(name));
+function detectContentKindWithEp(
+  group: string,
+  urlLowerNoQuery: string,
+  name: string
+): { kind: ContentKind; epMeta: ReturnType<typeof parseEpisodeMetadata> } {
+  // 1. Authoritative Xtream / IPTV URL paths (fastest check — skips regexes for 99% of XUI/Xtream items!)
+  if (urlLowerNoQuery.indexOf('/series/') !== -1) {
+    return { kind: 'series', epMeta: parseEpisodeMetadata(name) };
+  }
+  if (urlLowerNoQuery.indexOf('/movie/') !== -1) {
+    return { kind: 'movie', epMeta: null };
+  }
 
-  // 1. Authoritative Xtream / IPTV URL paths
-  if (u.includes('/series/')) return 'series';
-  if (u.includes('/movie/')) return 'movie';
+  const epMeta = parseEpisodeMetadata(name);
 
   // 2. Explicit Live TV channel groups (e.g. "CANAIS | FILMES E SÉRIES", "TV | HBO") MUST stay Live TV!
   const isExplicitLiveGroup =
-    /^(?:[►▶★•\s]*)(?:canais?|tv(?:\s+ao\s+vivo)?|live(?:\s+tv)?|ao\s+vivo)\b/i.test(group) ||
-    u.includes('/live/');
-  if (isExplicitLiveGroup && !hasEpisodeTag) {
-    return 'live';
+    urlLowerNoQuery.indexOf('/live/') !== -1 ||
+    (group.length > 0 && EXPLICIT_LIVE_GROUP_RE.test(group));
+  if (isExplicitLiveGroup && !epMeta) {
+    return { kind: 'live', epMeta: null };
   }
 
   // 3. Episode naming in title (e.g. "Breaking Bad S01 E02", "Round 6 T01E01")
-  if (hasEpisodeTag) return 'series';
+  if (epMeta) {
+    return { kind: 'series', epMeta };
+  }
+
+  const g = group ? group.toLowerCase() : '';
 
   // 4. Direct VOD file extensions (.mp4, .mkv, .avi, .m4v)
-  const isVodFile = /\.(?:mp4|mkv|m4v|avi|webm)$/.test(u);
-  if (isVodFile) {
-    if (/(?:s[eé]ries?|novela|dorama|anime|temporada|episode)/i.test(g)) {
-      return 'series';
+  if (VOD_EXT_RE.test(urlLowerNoQuery)) {
+    if (g && SERIES_VOD_GROUP_RE.test(g)) {
+      return { kind: 'series', epMeta: null };
     }
-    return 'movie';
+    return { kind: 'movie', epMeta: null };
   }
 
   // 5. Fallback group heuristics for playlists without /live/, /movie/, /series/ paths
-  if (/(?:^|[\s|:\-/])(?:s[eé]ries?|novelas?|doramas?|animes?|shows?)(?:$|[\s|:\-/])/i.test(g)) {
-    return 'series';
-  }
-  if (/(?:^|[\s|:\-/])(?:filmes?|movies?|vod|lan[cç]amentos?)(?:$|[\s|:\-/])/i.test(g)) {
-    return 'movie';
+  if (g) {
+    if (SERIES_FALLBACK_GROUP_RE.test(g)) {
+      return { kind: 'series', epMeta: null };
+    }
+    if (MOVIE_FALLBACK_GROUP_RE.test(g)) {
+      return { kind: 'movie', epMeta: null };
+    }
   }
 
-  return 'live';
+  return { kind: 'live', epMeta: null };
 }
 
 /**
@@ -62,13 +110,13 @@ function splitExtinf(line: string): [string, string] {
   let inSingle = false;
   let firstUnquotedComma = -1;
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"' && !inSingle) {
+  for (let i = 8; i < line.length; i++) {
+    const ch = line.charCodeAt(i);
+    if (ch === 34 /* '"' */ && !inSingle) {
       inDouble = !inDouble;
-    } else if (ch === "'" && !inDouble) {
+    } else if (ch === 39 /* "'" */ && !inDouble) {
       inSingle = !inSingle;
-    } else if (ch === ',' && !inDouble && !inSingle) {
+    } else if (ch === 44 /* ',' */ && !inDouble && !inSingle) {
       firstUnquotedComma = i;
       break;
     }
@@ -86,47 +134,57 @@ function splitExtinf(line: string): [string, string] {
   return [line, ''];
 }
 
-/**
- * Ultra-tolerant, case-insensitive M3U attribute extractor.
- * Handles:
- * - double quotes (`group-title="Sports"`)
- * - single quotes (`group-title='Sports'`)
- * - missing spaces between attributes (`tvg-logo="x"group-title="Sports"`)
- * - spaces around `=` (`group-title = "Sports"`)
- * - unquoted values (`group-title=Sports`)
- * - underscore variants (`group_title`, `tvg_group`)
- */
-function extractAttr(line: string, attrNames: string[]): string | undefined {
-  const [metaPortion] = splitExtinf(line);
-  const sources = [metaPortion, line];
+interface ParsedExtinfAttrs {
+  tvgId?: string;
+  tvgName?: string;
+  logo?: string;
+  rawGroup?: string;
+}
 
-  for (let s = 0; s < sources.length; s++) {
-    const src = sources[s];
-    for (let i = 0; i < attrNames.length; i++) {
-      const escaped = attrNames[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(
-        `(?:^|[\\s,"';])${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s,"']+))`,
-        'i'
-      );
-      const match = src.match(re);
-      if (match) {
-        const val = (match[1] ?? match[2] ?? match[3] ?? '').trim();
-        if (val) return val;
-      }
+/**
+ * Single-pass zero-compilation attribute extractor for #EXTINF metadata.
+ * Fast-paths immediately when no `=` is present (bare `#EXTINF:-1,Title` lines).
+ */
+function parseExtinfAttrs(metaPortion: string): ParsedExtinfAttrs {
+  const result: ParsedExtinfAttrs = {};
+  if (metaPortion.indexOf('=') === -1) return result;
+
+  ATTR_PAIR_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ATTR_PAIR_RE.exec(metaPortion)) !== null) {
+    const key = m[1].toLowerCase();
+    const val = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+    if (!val) continue;
+
+    if (
+      key === 'group-title' ||
+      key === 'group_title' ||
+      key === 'tvg-group' ||
+      key === 'tvg_group' ||
+      key === 'group-name' ||
+      key === 'group' ||
+      key === 'category'
+    ) {
+      if (!result.rawGroup) result.rawGroup = val;
+    } else if (key === 'tvg-logo' || key === 'tvg_logo' || key === 'logo') {
+      if (!result.logo) result.logo = val;
+    } else if (key === 'tvg-id' || key === 'tvg_id' || key === 'channel-id') {
+      if (!result.tvgId) result.tvgId = val;
+    } else if (key === 'tvg-name' || key === 'tvg_name') {
+      if (!result.tvgName) result.tvgName = val;
     }
   }
-  return undefined;
+
+  return result;
 }
 
 function normalizeGroupName(raw: string | undefined): string {
   if (!raw) return 'General';
-  const cleaned = raw
-    .replace(/^["']+|["']+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const cleaned = raw.replace(QUOTE_EDGE_RE, '').replace(MULTI_SPACE_RE, ' ').trim();
   if (!cleaned) return 'General';
-  if (cleaned.includes(';')) {
-    const primary = cleaned.split(';').map((s) => s.trim()).filter(Boolean)[0];
+  const semiIdx = cleaned.indexOf(';');
+  if (semiIdx !== -1) {
+    const primary = cleaned.slice(0, semiIdx).trim();
     if (primary) return primary;
   }
   return cleaned;
@@ -137,7 +195,7 @@ function normalizeGroupName(raw: string | undefined): string {
  * and return full Extended M3U Plus categories when `type=m3u_plus` is requested.
  */
 export function upgradeToM3uPlusIfApplicable(url: string): string {
-  return url.replace(/([?&]type=)m3u(?=(&|$))/i, '$1m3u_plus');
+  return url.replace(M3U_TYPE_RE, '$1m3u_plus');
 }
 
 /**
@@ -145,14 +203,13 @@ export function upgradeToM3uPlusIfApplicable(url: string): string {
  * far more reliably than raw MPEG-TS (`output=ts`) while keeping VOD `.mp4`/`.mkv` intact.
  */
 export function upgradeToHlsOutputIfApplicable(url: string): string {
-  return upgradeToM3uPlusIfApplicable(url).replace(/([?&]output=)ts(?=(&|$))/i, '$1m3u8');
+  return upgradeToM3uPlusIfApplicable(url).replace(OUTPUT_TS_RE, '$1m3u8');
 }
 
-function inferFallbackGroupFromUrl(url: string): string | undefined {
-  const lower = url.toLowerCase();
-  if (lower.includes('/movie/')) return 'Movies';
-  if (lower.includes('/series/')) return 'Series';
-  if (lower.includes('/live/')) return 'Live TV';
+function inferFallbackGroupFromUrl(urlLower: string): string | undefined {
+  if (urlLower.indexOf('/movie/') !== -1) return 'Movies';
+  if (urlLower.indexOf('/series/') !== -1) return 'Series';
+  if (urlLower.indexOf('/live/') !== -1) return 'Live TV';
   return undefined;
 }
 
@@ -161,37 +218,25 @@ function stripInlinePipeHeaders(rawUrl: string): string {
   return pipeIdx >= 0 ? rawUrl.slice(0, pipeIdx).trim() : rawUrl;
 }
 
-/**
- * Fallback group inference ONLY when an M3U entry has no group-title and no #EXTGRP.
- * Recognizes common IPTV title prefixes such as:
- * - `[BR] Globo HD` -> `BR`
- * - `ESPORTES | ESPN HD` -> `ESPORTES`
- * - `BR: Band HD` -> `BR`
- */
 function inferGroupFromName(name: string): string | undefined {
-  const bracketMatch = name.match(/^\[([^\]]{2,28})\]\s+\S/);
+  const bracketMatch = name.match(BRACKET_GROUP_RE);
   if (bracketMatch) return bracketMatch[1].trim();
 
-  const pipeMatch = name.match(/^([^|]{2,28})\s*\|\s+\S/);
+  const pipeMatch = name.match(PIPE_GROUP_RE);
   if (pipeMatch) return pipeMatch[1].trim();
 
-  const colonMatch = name.match(/^([A-Za-zÀ-ÿ0-9 &/-]{2,20}):\s+\S/);
+  const colonMatch = name.match(COLON_GROUP_RE);
   if (colonMatch) return colonMatch[1].trim();
 
   return undefined;
 }
 
 /**
- * High-speed single-pass M3U / M3U8 parser.
- * Supports:
- * - #EXTINF attributes: group-title, group_title, tvg-group, tvg_group, group, group-name, category
- * - Standalone #EXTGRP:<Group Name> lines BEFORE or AFTER #EXTINF
- * - Missing spaces between attributes, single/double/unquoted values, UTF-8 BOM
- * - Prefix-based fallback grouping when playlist omits group metadata entirely
+ * Streaming, zero-intermediate-array M3U / M3U8 parser.
+ * Feeds one line at a time, interns repeated group/logo/seriesName strings,
+ * and compiles zero RegExps inside the hot loop.
  */
-export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
-  const cleanText = rawText.replace(/^\uFEFF/, '');
-  const lines = cleanText.split(/\r?\n/);
+export function createM3UStreamParser(playlistPrefix = 'm3u') {
   const channels: Channel[] = [];
 
   let pendingMeta: {
@@ -201,96 +246,103 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
     tvgId?: string;
     tvgName?: string;
   } | null = null;
-
   let pendingExtGrp: string | undefined;
   let seq = 1;
+
+  // String interning pools prevent duplicating 300K identical group / logo / show title strings
   const groupPool = new Map<string, string>();
-  const internGroup = (g: string): string => {
-    const existing = groupPool.get(g);
+  const logoPool = new Map<string, string>();
+  const seriesNamePool = new Map<string, string>();
+
+  const intern = (pool: Map<string, string>, val: string): string => {
+    const existing = pool.get(val);
     if (existing !== undefined) return existing;
-    groupPool.set(g, g);
-    return g;
+    if (pool.size < 32768) pool.set(val, val);
+    return val;
   };
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
+  const feedLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line) return;
 
-    if (/^#EXTINF:/i.test(line)) {
-      const [, rawTitle] = splitExtinf(line);
-      const tvgId = extractAttr(line, ['tvg-id', 'tvg_id', 'channel-id']);
-      const tvgName = extractAttr(line, ['tvg-name', 'tvg_name']);
-      const logo = extractAttr(line, ['tvg-logo', 'tvg_logo', 'logo']);
-      const rawGroup = extractAttr(line, [
-        'group-title',
-        'group_title',
-        'tvg-group',
-        'tvg_group',
-        'group-name',
-        'group',
-        'category',
-      ]);
+    const firstChar = line.charCodeAt(0);
+    if (firstChar === 35 /* '#' */) {
+      if (line.length >= 8) {
+        const prefix8 = line.slice(0, 8).toUpperCase();
+        if (prefix8 === '#EXTINF:') {
+          const [metaPortion, rawTitle] = splitExtinf(line);
+          const attrs = parseExtinfAttrs(metaPortion);
 
-      // Keep any #EXTGRP that appeared right BEFORE #EXTINF if this line lacks its own group attribute
-      pendingMeta = {
-        name: rawTitle || tvgName || `Channel ${seq}`,
-        logo: logo || undefined,
-        group: rawGroup ? normalizeGroupName(rawGroup) : pendingExtGrp,
-        tvgId: tvgId || undefined,
-        tvgName: tvgName || undefined,
-      };
-      continue;
-    }
-
-    if (/^#EXTGRP:/i.test(line)) {
-      const grp = line.slice(8).trim();
-      if (grp) {
-        pendingExtGrp = normalizeGroupName(grp);
-        if (pendingMeta && !pendingMeta.group) {
-          pendingMeta.group = pendingExtGrp;
+          pendingMeta = {
+            name: rawTitle || attrs.tvgName || `Channel ${seq}`,
+            logo: attrs.logo ? intern(logoPool, attrs.logo) : undefined,
+            group: attrs.rawGroup ? normalizeGroupName(attrs.rawGroup) : pendingExtGrp,
+            tvgId: attrs.tvgId || undefined,
+            tvgName: attrs.tvgName || undefined,
+          };
+          return;
+        }
+        if (prefix8 === '#EXTGRP:') {
+          const grp = line.slice(8).trim();
+          if (grp) {
+            pendingExtGrp = normalizeGroupName(grp);
+            if (pendingMeta && !pendingMeta.group) {
+              pendingMeta.group = pendingExtGrp;
+            }
+          }
+          return;
         }
       }
-      continue;
+      return;
     }
 
-    if (line.startsWith('#')) {
-      continue;
-    }
-
-    if (/^(?:https?|rtmp|rtsp):\/\//i.test(line) || line.startsWith('/')) {
+    if (firstChar === 47 /* '/' */ || STREAM_PROTO_RE.test(line)) {
       const cleanStreamUrl = stripInlinePipeHeaders(line);
-      const meta = pendingMeta || {
-        name: `Stream ${seq}`,
-      };
+      const urlLowerNoQuery = stripQueryLower(cleanStreamUrl);
+      const meta = pendingMeta || { name: `Stream ${seq}` };
       const rawGroupHint = meta.group || pendingExtGrp;
-      const prelimGroup = rawGroupHint || inferFallbackGroupFromUrl(cleanStreamUrl) || '';
-      const format = detectStreamFormat(cleanStreamUrl);
-      const kind = detectContentKind(prelimGroup, cleanStreamUrl, meta.name);
+      const prelimGroup = rawGroupHint || inferFallbackGroupFromUrl(urlLowerNoQuery) || '';
+
+      const format: StreamFormat =
+        urlLowerNoQuery.endsWith('.m3u8') ||
+        urlLowerNoQuery.indexOf('/hls/') !== -1 ||
+        urlLowerNoQuery.indexOf('m3u8') !== -1
+          ? 'hls'
+          : urlLowerNoQuery.endsWith('.mp4') ||
+            urlLowerNoQuery.endsWith('.m4v') ||
+            urlLowerNoQuery.endsWith('.webm') ||
+            urlLowerNoQuery.endsWith('.mkv')
+          ? 'mp4'
+          : 'ts';
+
+      const { kind, epMeta } = detectContentKindWithEp(prelimGroup, urlLowerNoQuery, meta.name);
 
       let resolvedGroup: string;
+      let extractedYear: string | undefined = epMeta?.year;
+
       if (rawGroupHint) {
-        resolvedGroup = internGroup(normalizeGroupName(rawGroupHint));
+        resolvedGroup = intern(groupPool, normalizeGroupName(rawGroupHint));
       } else if (kind === 'live') {
-        resolvedGroup = internGroup(classifyBareLiveChannel(meta.name));
+        resolvedGroup = intern(groupPool, classifyBareLiveChannel(meta.name));
       } else if (kind === 'movie') {
-        const isSub = /\[L\]|\bLEG\b/i.test(meta.name);
-        const yr = extractYearFromTitle(meta.name);
-        if (yr && parseInt(yr, 10) >= 2025) {
-          resolvedGroup = internGroup('Lançamentos');
+        const isSub = SUB_TAG_RE.test(meta.name);
+        extractedYear = extractYearFromTitle(meta.name);
+        if (extractedYear && parseInt(extractedYear, 10) >= 2025) {
+          resolvedGroup = intern(groupPool, 'Lançamentos');
         } else {
-          resolvedGroup = internGroup(isSub ? 'Legendados' : 'Dublados');
+          resolvedGroup = intern(groupPool, isSub ? 'Legendados' : 'Dublados');
         }
       } else {
-        const isSub = /\[L\]|\bLEG\b/i.test(meta.name);
-        resolvedGroup = internGroup(isSub ? 'Legendadas' : 'Dubladas');
+        const isSub = epMeta ? Boolean(epMeta.isSubtitled) : SUB_TAG_RE.test(meta.name);
+        resolvedGroup = intern(groupPool, isSub ? 'Legendadas' : 'Dubladas');
       }
 
-      const epMeta = kind === 'series' ? parseEpisodeMetadata(meta.name) : null;
-      const year = epMeta?.year || extractYearFromTitle(meta.name);
-      const id = `${playlistPrefix}-${seq}`;
+      if (!extractedYear && kind !== 'live') {
+        extractedYear = extractYearFromTitle(meta.name);
+      }
 
       const ch: Channel = {
-        id,
+        id: `${playlistPrefix}-${seq}`,
         number: seq,
         name: meta.name,
         url: cleanStreamUrl,
@@ -300,9 +352,9 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
       };
       if (meta.logo) ch.logo = meta.logo;
       if (meta.tvgId) ch.tvgId = meta.tvgId;
-      if (year) ch.year = year;
+      if (extractedYear) ch.year = extractedYear;
       if (epMeta) {
-        ch.seriesName = epMeta.showTitle;
+        ch.seriesName = intern(seriesNamePool, epMeta.showTitle);
         ch.season = epMeta.season;
         ch.episode = epMeta.episode;
       }
@@ -313,14 +365,121 @@ export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
       pendingMeta = null;
       pendingExtGrp = undefined;
     }
+  };
+
+  let carry = '';
+  let seenFirstChunk = false;
+
+  const feedChunk = (chunk: string) => {
+    let text = chunk;
+    if (!seenFirstChunk) {
+      seenFirstChunk = true;
+      if (text.charCodeAt(0) === 0xfeff) {
+        text = text.slice(1);
+      }
+    }
+
+    let start = 0;
+    const len = text.length;
+    while (start < len) {
+      const nl = text.indexOf('\n', start);
+      if (nl === -1) {
+        carry += text.slice(start);
+        break;
+      }
+      const end = nl > start && text.charCodeAt(nl - 1) === 13 /* '\r' */ ? nl - 1 : nl;
+      if (carry) {
+        feedLine(carry + text.slice(start, end));
+        carry = '';
+      } else {
+        feedLine(text.slice(start, end));
+      }
+      start = nl + 1;
+    }
+  };
+
+  const finish = (): Channel[] => {
+    if (carry) {
+      feedLine(carry);
+      carry = '';
+    }
+    groupPool.clear();
+    logoPool.clear();
+    seriesNamePool.clear();
+    return channels;
+  };
+
+  return { feedChunk, finish };
+}
+
+/**
+ * True zero-spike streaming parser for `Response.body` or `File.stream()`.
+ * Processes 64 KB chunks via TextDecoder so even a 50 MB / 336,000-line M3U file
+ * never allocates a giant 50 MB raw string or 673,000-element split array in RAM.
+ */
+export async function parseM3UStream(
+  stream: ReadableStream<Uint8Array>,
+  playlistPrefix = 'm3u'
+): Promise<Channel[]> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder('utf-8');
+  const parser = createM3UStreamParser(playlistPrefix);
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        parser.feedChunk(decoder.decode(value, { stream: true }));
+      }
+    }
+    const tail = decoder.decode();
+    if (tail) parser.feedChunk(tail);
+  } finally {
+    reader.releaseLock();
   }
 
-  return channels;
+  return parser.finish();
+}
+
+/**
+ * High-speed, low-memory single-pass M3U / M3U8 parser for in-memory strings.
+ * Avoids `rawText.split(/\r?\n/)` (no 673K intermediate string array) and detaches
+ * chunks on large inputs (>256 KB) so V8 SlicedStrings never pin the full source text in RAM.
+ */
+export function parseM3U(rawText: string, playlistPrefix = 'm3u'): Channel[] {
+  const parser = createM3UStreamParser(playlistPrefix);
+  const len = rawText.length;
+
+  // For large playlists (>256 KB), decode 64 KB chunks through TextEncoder/TextDecoder
+  // so V8 SlicedStrings inside Channel.name / Channel.url never retain the monolithic source string.
+  if (len > 262144 && typeof TextEncoder !== 'undefined' && typeof TextDecoder !== 'undefined') {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const CHUNK_SIZE = 65536;
+    for (let pos = 0; pos < len; pos += CHUNK_SIZE) {
+      const detached = decoder.decode(encoder.encode(rawText.slice(pos, pos + CHUNK_SIZE)));
+      parser.feedChunk(detached);
+    }
+  } else {
+    parser.feedChunk(rawText);
+  }
+
+  return parser.finish();
+}
+
+/**
+ * Streams a local File directly without loading the entire file into a giant string in RAM.
+ */
+export async function parseM3UFile(file: File, playlistPrefix = 'raw'): Promise<Channel[]> {
+  if (typeof file.stream === 'function') {
+    return parseM3UStream(file.stream(), playlistPrefix);
+  }
+  const text = await file.text();
+  return parseM3U(text, playlistPrefix);
 }
 
 async function smartFetch(targetUrl: string): Promise<Response> {
-  // On HTTPS web player, browsers block direct http:// fetches (Mixed Content / CORS).
-  // Automatically fall back to our same-origin `/api/proxy` endpoint when running on web.
   const isHttpsWeb =
     typeof window !== 'undefined' &&
     window.location?.protocol === 'https:' &&
@@ -364,18 +523,21 @@ async function fetchSingleM3UUrl(targetUrl: string): Promise<Channel[]> {
     throw new Error(`Server returned HTTP ${response.status} (${response.statusText})`);
   }
 
+  // Stream response body directly to avoid holding the raw 40MB string in RAM
+  if (response.body && typeof response.body.getReader === 'function') {
+    return parseM3UStream(response.body, 'remote');
+  }
+
   const text = await response.text();
   return parseM3U(text, 'remote');
 }
 
 export async function fetchM3UPlaylist(url: string): Promise<Channel[]> {
   const cleanUrl = url.trim();
-  if (!/^https?:\/\//i.test(cleanUrl)) {
+  if (!HTTP_PROTO_RE.test(cleanUrl)) {
     throw new Error('Playlist URL must start with http:// or https://');
   }
 
-  // Try m3u_plus + m3u8 first (full categories + webOS native HLS live streams),
-  // then m3u_plus with original output, then original URL.
   const candidates: string[] = [];
   const hlsPlusUrl = upgradeToHlsOutputIfApplicable(cleanUrl);
   const plusUrl = upgradeToM3uPlusIfApplicable(cleanUrl);
@@ -398,7 +560,10 @@ export async function fetchM3UPlaylist(url: string): Promise<Channel[]> {
   throw new Error('No valid #EXTINF stream URLs found in the M3U playlist.');
 }
 
-function resolveCategoryId(item: { category_id?: string | number | null; category_ids?: Array<string | number> }): string {
+function resolveCategoryId(item: {
+  category_id?: string | number | null;
+  category_ids?: Array<string | number>;
+}): string {
   if (item.category_id !== undefined && item.category_id !== null && String(item.category_id).trim() !== '') {
     return String(item.category_id).trim();
   }
@@ -410,21 +575,19 @@ function resolveCategoryId(item: { category_id?: string | number | null; categor
 
 /**
  * Xtream Codes API Client
- * Fetches live categories + streams AND VOD categories + streams via standard player_api.php endpoints.
  */
 export async function fetchXtreamPlaylist(creds: XtreamCredentials): Promise<Channel[]> {
   const base = creds.serverUrl.trim().replace(/\/+$/, '');
-  if (!/^https?:\/\//i.test(base)) {
+  if (!HTTP_PROTO_RE.test(base)) {
     throw new Error('Xtream Server URL must start with http:// or https://');
   }
   if (!creds.username.trim() || !creds.password.trim()) {
     throw new Error('Username and password are required for Xtream Codes.');
   }
 
-  const authQuery = `username=${encodeURIComponent(creds.username.trim())}&password=${encodeURIComponent(
-    creds.password.trim()
-  )}`;
-  const apiBase = `${base}/player_api.php?${authQuery}`;
+  const encUser = encodeURIComponent(creds.username.trim());
+  const encPass = encodeURIComponent(creds.password.trim());
+  const apiBase = `${base}/player_api.php?username=${encUser}&password=${encPass}`;
 
   let liveCatsRes: Response;
   let liveStreamsRes: Response;
@@ -476,24 +639,22 @@ export async function fetchXtreamPlaylist(creds: XtreamCredentials): Promise<Cha
   for (const item of liveRaw) {
     const catKey = resolveCategoryId(item);
     const group = liveCatMap.get(catKey) || inferGroupFromName(item.name || '') || 'Live TV';
-    const streamUrl = `${base}/live/${encodeURIComponent(creds.username.trim())}/${encodeURIComponent(
-      creds.password.trim()
-    )}/${item.stream_id}.m3u8`;
+    const streamUrl = `${base}/live/${encUser}/${encPass}/${item.stream_id}.m3u8`;
 
-    channels.push({
+    const ch: Channel = {
       id: `xt-live-${item.stream_id}`,
       number: seq++,
       name: item.name || `Channel ${item.stream_id}`,
       url: streamUrl,
-      logo: item.stream_icon || undefined,
       group,
-      tvgId: item.epg_channel_id || undefined,
       kind: 'live',
       format: 'hls',
-    });
+    };
+    if (item.stream_icon) ch.logo = item.stream_icon;
+    if (item.epg_channel_id) ch.tvgId = item.epg_channel_id;
+    channels.push(ch);
   }
 
-  // Optionally fetch VOD categories + streams
   try {
     const [vodCatsRes, vodRes] = await Promise.all([
       fetch(`${apiBase}&action=get_vod_categories`),
@@ -524,21 +685,22 @@ export async function fetchXtreamPlaylist(creds: XtreamCredentials): Promise<Cha
         container_extension?: string;
       }>;
       if (Array.isArray(vodRaw)) {
-        for (const v of vodRaw.slice(0, 3000)) {
+        const maxVod = Math.min(vodRaw.length, 3000);
+        for (let i = 0; i < maxVod; i++) {
+          const v = vodRaw[i];
           const ext = v.container_extension || 'mp4';
           const vodGroup = vodCatMap.get(resolveCategoryId(v)) || 'Movies';
-          channels.push({
+          const ch: Channel = {
             id: `xt-vod-${v.stream_id}`,
             number: seq++,
             name: v.name || `Movie ${v.stream_id}`,
-            url: `${base}/movie/${encodeURIComponent(creds.username.trim())}/${encodeURIComponent(
-              creds.password.trim()
-            )}/${v.stream_id}.${ext}`,
-            logo: v.stream_icon || undefined,
+            url: `${base}/movie/${encUser}/${encPass}/${v.stream_id}.${ext}`,
             group: vodGroup,
             kind: 'movie',
             format: ext === 'm3u8' ? 'hls' : 'mp4',
-          });
+          };
+          if (v.stream_icon) ch.logo = v.stream_icon;
+          channels.push(ch);
         }
       }
     }

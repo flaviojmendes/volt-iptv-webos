@@ -34,6 +34,7 @@ import {
   fetchM3UPlaylist,
   fetchXtreamPlaylist,
   parseM3U,
+  parseM3UFile,
   upgradeToHlsOutputIfApplicable,
   upgradeToM3uPlusIfApplicable,
 } from './services/parsers';
@@ -41,6 +42,7 @@ import {
   buildCleanGroups,
   buildSearchIndex,
   buildSeriesCatalog,
+  countUniqueSeriesShows,
   GroupSummary,
   SearchIndexEntry,
 } from './utils/catalog';
@@ -92,6 +94,7 @@ interface AppShellProps {
   channels: Channel[];
   liveChannels: Channel[];
   movieChannels: Channel[];
+  seriesShowCount: number;
   seriesShows: SeriesShow[];
   seriesGroups: GroupSummary[];
   selectedSeriesShow: SeriesShow | null;
@@ -117,6 +120,7 @@ interface AppShellProps {
   onLoadStressTest: () => void;
   onImportM3UUrl: (url: string, name?: string) => Promise<boolean>;
   onImportM3UText: (text: string, name?: string) => Promise<boolean>;
+  onImportM3UFile: (file: File) => Promise<boolean>;
   onImportXtream: (creds: XtreamCredentials) => Promise<boolean>;
   onSelectPlaylist: (id: string) => void;
   onDeletePlaylist: (id: string) => void;
@@ -172,12 +176,11 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           <TopNavBar
             activeView={props.activeView}
             onSelectView={props.onSelectView}
-            nowMs={props.nowMs}
             activePlaylist={props.activePlaylist}
             channelCount={props.channels.length}
             liveCount={props.liveChannels.length}
             movieCount={props.movieChannels.length}
-            seriesShowCount={props.seriesShows.length}
+            seriesShowCount={props.seriesShowCount}
           />
 
           <main className="flex-1 min-h-0 overflow-hidden relative">
@@ -191,6 +194,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 onLoadStressTest={props.onLoadStressTest}
                 onImportM3UUrl={props.onImportM3UUrl}
                 onImportM3UText={props.onImportM3UText}
+                onImportM3UFile={props.onImportM3UFile}
                 onImportXtream={props.onImportXtream}
                 onSelectPlaylist={props.onSelectPlaylist}
                 onDeletePlaylist={props.onDeletePlaylist}
@@ -323,12 +327,13 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           errorMsg={props.playlistError}
           liveCount={props.liveChannels.length}
           movieCount={props.movieChannels.length}
-          seriesShowCount={props.seriesShows.length}
+          seriesShowCount={props.seriesShowCount}
           activePlaylistName={props.activePlaylist?.name || null}
           hasExistingPlaylist={props.channels.length > 0}
           onLoadDemo={props.onLoadDemo}
           onImportM3UUrl={props.onImportM3UUrl}
           onImportM3UText={props.onImportM3UText}
+          onImportM3UFile={props.onImportM3UFile}
           onImportXtream={props.onImportXtream}
           onComplete={props.onCompleteWizard}
         />
@@ -378,40 +383,57 @@ export const App: React.FC = () => {
 
   const favoritesSet = useMemo(() => new Set(favorites), [favorites]);
 
-  // Partition playlist cleanly into Live TV, Movies, and deduplicated Series Shows
-  const { liveChannels, movieChannels, seriesShows, seriesGroups, searchIndex, quickSearchTopics } =
-    useMemo(() => {
-      const live: Channel[] = [];
-      const movies: Channel[] = [];
-      const seriesEps: Channel[] = [];
+  // Lightweight single-pass partition on boot (zero eager SeriesEpisode / SearchIndex heap retention)
+  const { liveChannels, movieChannels, seriesRaw, seriesShowCount } = useMemo(() => {
+    const live: Channel[] = [];
+    const movies: Channel[] = [];
+    const seriesEps: Channel[] = [];
 
-      for (let i = 0; i < channels.length; i++) {
-        const c = channels[i];
-        if (c.kind === 'movie') movies.push(c);
-        else if (c.kind === 'series') seriesEps.push(c);
-        else live.push(c);
-      }
+    for (let i = 0; i < channels.length; i++) {
+      const c = channels[i];
+      if (c.kind === 'movie') movies.push(c);
+      else if (c.kind === 'series') seriesEps.push(c);
+      else live.push(c);
+    }
 
-      const { shows, groups: sGroups } = buildSeriesCatalog(seriesEps);
-      const index = buildSearchIndex(channels, shows);
+    return {
+      liveChannels: live,
+      movieChannels: movies,
+      seriesRaw: seriesEps,
+      seriesShowCount: countUniqueSeriesShows(seriesEps),
+    };
+  }, [channels]);
 
-      const { groups: liveGrps } = buildCleanGroups(live, 'live');
-      const topics = liveGrps
-        .filter((g) => g.label.toLowerCase() !== 'general' && g.label.toLowerCase() !== 'adult')
-        .slice(0, 6)
-        .map((g) => g.label);
-      if (movies.length > 0) topics.push('4K');
-      if (shows.length > 0 && sGroups[0]) topics.push(sGroups[0].label);
+  // Lazily build the Series Show -> Season -> Episode catalog ONLY when Series or Search is open
+  // (releases ~35-50 MB of episode wrapper objects while watching Live TV or Movies)
+  const needsSeriesCatalog = activeView === 'series' || activeView === 'search';
+  const { shows: seriesShows, groups: seriesGroups } = useMemo(() => {
+    if (!needsSeriesCatalog || seriesRaw.length === 0) {
+      return { shows: [] as SeriesShow[], groups: [] as GroupSummary[] };
+    }
+    return buildSeriesCatalog(seriesRaw);
+  }, [needsSeriesCatalog, seriesRaw]);
 
-      return {
-        liveChannels: live,
-        movieChannels: movies,
-        seriesShows: shows,
-        seriesGroups: sGroups,
-        searchIndex: index,
-        quickSearchTopics: Array.from(new Set(topics)).slice(0, 8),
-      };
-    }, [channels]);
+  // Lazily build the 50K+ Search Index ONLY while Search is open (GC'd immediately on exit)
+  const needsSearchIndex = activeView === 'search';
+  const { searchIndex, quickSearchTopics } = useMemo(() => {
+    if (!needsSearchIndex || channels.length === 0) {
+      return { searchIndex: [] as SearchIndexEntry[], quickSearchTopics: [] as string[] };
+    }
+    const index = buildSearchIndex(channels, seriesShows);
+    const { groups: liveGrps } = buildCleanGroups(liveChannels, 'live');
+    const topics = liveGrps
+      .filter((g) => g.label.toLowerCase() !== 'general' && g.label.toLowerCase() !== 'adult')
+      .slice(0, 6)
+      .map((g) => g.label);
+    if (movieChannels.length > 0) topics.push('4K');
+    if (seriesShows.length > 0 && seriesGroups[0]) topics.push(seriesGroups[0].label);
+
+    return {
+      searchIndex: index,
+      quickSearchTopics: Array.from(new Set(topics)).slice(0, 8),
+    };
+  }, [needsSearchIndex, channels, liveChannels, movieChannels.length, seriesShows, seriesGroups]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -419,9 +441,28 @@ export const App: React.FC = () => {
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
   }, []);
 
+  // Minute-aligned EPG progress ticker (60x fewer root re-renders than 1Hz; pauses when tab hidden)
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    let intervalId: number | null = null;
+    const tick = () => {
+      if (!document.hidden) setNowMs(Date.now());
+    };
+    const msToNextMinute = 60000 - (Date.now() % 60000) + 50;
+    const timeoutId = window.setTimeout(() => {
+      tick();
+      intervalId = window.setInterval(tick, 60000);
+    }, msToNextMinute);
+
+    const onVis = () => {
+      if (!document.hidden) setNowMs(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      if (intervalId !== null) window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   useEffect(() => {
@@ -775,6 +816,38 @@ export const App: React.FC = () => {
     [activatePlaylistData]
   );
 
+  const handleImportM3UFile = useCallback(
+    async (file: File): Promise<boolean> => {
+      setLoadingPlaylist(true);
+      setPlaylistError(null);
+      try {
+        const list = await parseM3UFile(file, 'raw');
+        if (list.length === 0) {
+          throw new Error('No valid #EXTINF stream URLs found in the uploaded M3U file.');
+        }
+        const liveOnly = list.filter((c) => c.kind === 'live');
+        const epg = generateEpgForChannels(liveOnly, 200);
+        const label = file.name.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Uploaded M3U';
+        const meta: PlaylistMeta = {
+          id: `file-${Date.now()}`,
+          name: label,
+          sourceType: 'm3u_text',
+          channelCount: list.length,
+          updatedAt: Date.now(),
+        };
+        localStorage.setItem('volt_parser_ver', 'v4');
+        await activatePlaylistData(meta, list, epg);
+        return true;
+      } catch (err: any) {
+        setPlaylistError(err?.message || 'Failed to parse M3U file');
+        return false;
+      } finally {
+        setLoadingPlaylist(false);
+      }
+    },
+    [activatePlaylistData]
+  );
+
   const handleImportXtream = useCallback(
     async (creds: XtreamCredentials): Promise<boolean> => {
       setLoadingPlaylist(true);
@@ -1027,6 +1100,12 @@ export const App: React.FC = () => {
     [playlists, settings.activePlaylistId]
   );
 
+  const handleNoopTelemetry = useCallback(() => {}, []);
+  const handleTracksChange = useCallback((aud: PlayerTrack[], sub: PlayerTrack[]) => {
+    if (aud.length > 0) setAudioTracks(aud);
+    if (sub.length > 0) setSubtitleTracks(sub);
+  }, []);
+
   return (
     <SpatialNavigationProvider
       activeScope={activeScope}
@@ -1071,6 +1150,7 @@ export const App: React.FC = () => {
         channels={channels}
         liveChannels={liveChannels}
         movieChannels={movieChannels}
+        seriesShowCount={seriesShowCount}
         seriesShows={seriesShows}
         seriesGroups={seriesGroups}
         selectedSeriesShow={selectedSeriesShow}
@@ -1096,6 +1176,7 @@ export const App: React.FC = () => {
         onLoadStressTest={handleLoadStressTest}
         onImportM3UUrl={handleImportM3UUrl}
         onImportM3UText={handleImportM3UText}
+        onImportM3UFile={handleImportM3UFile}
         onImportXtream={handleImportXtream}
         onSelectPlaylist={handleSelectPlaylist}
         onDeletePlaylist={handleDeletePlaylist}
@@ -1126,11 +1207,8 @@ export const App: React.FC = () => {
         onColorKey={handleColorKey}
         onCancelExit={() => setExitModalOpen(false)}
         onConfirmExit={handleConfirmExit}
-        onTelemetryChange={() => {}}
-        onTracksChange={(aud, sub) => {
-          if (aud.length > 0) setAudioTracks(aud);
-          if (sub.length > 0) setSubtitleTracks(sub);
-        }}
+        onTelemetryChange={handleNoopTelemetry}
+        onTracksChange={handleTracksChange}
       />
     </SpatialNavigationProvider>
   );

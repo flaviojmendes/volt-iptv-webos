@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AspectRatioMode, Channel, EpgProgram, PlayerTrack, StreamTelemetry } from '../types/iptv';
 import { getChannelNowNext } from '../data/demoStreams';
-import { BrutalButton, ChannelLogoBadge, formatClockTime, formatFullClock } from '../components/BrutalUI';
+import { BrutalButton, ChannelLogoBadge, formatClockTime } from '../components/BrutalUI';
+import { LiveClock } from '../components/Overlays';
 import { PlaybackStatus, VideoPlayer, VideoPlayerHandle } from '../components/VideoPlayer';
 import { useSpatialNavigation } from '../navigation/SpatialNavigation';
 
@@ -119,7 +120,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
 
           <div className="bg-[#09090B]/90 border border-[#232329] px-3 lg:px-4 py-1.5 lg:py-2 flex items-center space-x-4 font-tv-mono text-xs">
             <span className="hidden lg:inline text-muted">CH ± Zap · BACK Guide</span>
-            <span className="text-paper font-semibold text-xs lg:text-sm">{formatFullClock(nowMs)}</span>
+            <LiveClock className="text-paper font-semibold text-xs lg:text-sm" />
           </div>
         </div>
       </div>

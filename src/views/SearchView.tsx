@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel, EpgProgram, SeriesShow } from '../types/iptv';
 import { getChannelNowNext } from '../data/demoStreams';
 import {
@@ -78,9 +78,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
     return () => window.clearTimeout(t);
   }, [setFocus]);
 
+  const deferredQuery = useDeferredValue(query);
   const { items: results, counts } = useMemo(
-    () => runRankedSearch(searchIndex, query, filter, 60),
-    [searchIndex, query, filter]
+    () => runRankedSearch(searchIndex, deferredQuery, filter, 60),
+    [searchIndex, deferredQuery, filter]
   );
 
   const insertAtCursor = useCallback(

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { isEditableElement, parseRemoteKeyEvent } from './remoteKeys';
 import { playBackTick, playFocusTick, playSelectClick, unlockTvAudio } from '../utils/tvAudio';
 
@@ -25,9 +25,13 @@ interface RegisteredNode extends FocusNodeConfig {
   el: HTMLElement | null;
 }
 
+interface ScopedCandidate {
+  node: RegisteredNode;
+  rect: DOMRect;
+}
+
 interface SpatialContextValue {
-  focusedId: string | null;
-  activeScope: string;
+  getFocusedId: () => string | null;
   registerNode: (node: RegisteredNode) => void;
   unregisterNode: (id: string) => void;
   setFocus: (id: string, opts?: { scroll?: boolean; fromPointer?: boolean }) => void;
@@ -59,6 +63,11 @@ interface SpatialProviderProps {
   onAnyActivity?: () => void;
 }
 
+/**
+ * Zero-re-render Spatial Navigation Engine for 10-foot Smart TVs.
+ * Focus transitions toggle `data-focused` directly on the previous & next DOM nodes
+ * in O(1) without triggering React re-renders across sibling focusable controls.
+ */
 export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
   children,
   activeScope = 'root',
@@ -73,9 +82,7 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
   onAnyActivity,
 }) => {
   const nodesRef = useRef<Map<string, RegisteredNode>>(new Map());
-  const [focusedId, setFocusedId] = useState<string | null>(null);
   const focusedIdRef = useRef<string | null>(null);
-  const [scope, setScope] = useState<string>(activeScope);
   const scopeRef = useRef<string>(activeScope);
 
   // Track genuine Magic Remote / mouse movement so D-Pad scrolls never trigger accidental hover focus
@@ -84,8 +91,13 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
 
   useEffect(() => {
     scopeRef.current = activeScope;
-    setScope(activeScope);
   }, [activeScope]);
+
+  const setScope = useCallback((nextScope: string) => {
+    scopeRef.current = nextScope;
+  }, []);
+
+  const getFocusedId = useCallback(() => focusedIdRef.current, []);
 
   // Keep refs to callbacks to avoid rebinding keydown listener
   const callbacksRef = useRef({
@@ -113,19 +125,42 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
 
   const registerNode = useCallback((node: RegisteredNode) => {
     nodesRef.current.set(node.id, node);
+    if (node.el) {
+      node.el.setAttribute('data-focused', focusedIdRef.current === node.id ? 'true' : 'false');
+    }
   }, []);
 
   const unregisterNode = useCallback((id: string) => {
+    const existing = nodesRef.current.get(id);
+    if (existing?.el) {
+      existing.el.setAttribute('data-focused', 'false');
+    }
     nodesRef.current.delete(id);
   }, []);
 
   const setFocus = useCallback((id: string, opts?: { scroll?: boolean; fromPointer?: boolean }) => {
     const node = nodesRef.current.get(id);
     if (!node || node.disabled) return;
-    if (focusedIdRef.current === id) return;
+
+    const prevId = focusedIdRef.current;
+    if (prevId === id) {
+      if (node.el && node.el.getAttribute('data-focused') !== 'true') {
+        node.el.setAttribute('data-focused', 'true');
+      }
+      return;
+    }
+
+    if (prevId) {
+      const prevNode = nodesRef.current.get(prevId);
+      if (prevNode?.el) {
+        prevNode.el.setAttribute('data-focused', 'false');
+      }
+    }
 
     focusedIdRef.current = id;
-    setFocusedId(id);
+    if (node.el) {
+      node.el.setAttribute('data-focused', 'true');
+    }
 
     if (opts?.scroll !== false && !opts?.fromPointer && node.el) {
       try {
@@ -141,21 +176,27 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
     }
   }, []);
 
-  const getScopedNodes = useCallback(() => {
+  // Measure each candidate's bounding rect ONCE per directional move (avoids double layout reflow)
+  const getScopedCandidates = useCallback((): ScopedCandidate[] => {
     const currentScope = scopeRef.current;
-    const list: RegisteredNode[] = [];
+    const list: ScopedCandidate[] = [];
     nodesRef.current.forEach((n) => {
       if (n.disabled || !n.el) return;
       if ((n.scope || 'root') !== currentScope) return;
       const rect = n.el.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
-      list.push(n);
+      list.push({ node: n, rect });
     });
     return list;
   }, []);
 
   const findBestCandidate = useCallback(
-    (currentEl: HTMLElement, dir: Direction, candidates: RegisteredNode[], currentId: string): RegisteredNode | null => {
+    (
+      currentEl: HTMLElement,
+      dir: Direction,
+      candidates: ScopedCandidate[],
+      currentId: string
+    ): RegisteredNode | null => {
       const cur = currentEl.getBoundingClientRect();
       const curCx = cur.left + cur.width / 2;
       const curCy = cur.top + cur.height / 2;
@@ -165,9 +206,8 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
       let bestScore = Infinity;
 
       for (let i = 0; i < candidates.length; i++) {
-        const cand = candidates[i];
-        if (cand.id === currentId || !cand.el) continue;
-        const r = cand.el.getBoundingClientRect();
+        const { node: cand, rect: r } = candidates[i];
+        if (cand.id === currentId) continue;
         const cx = r.left + r.width / 2;
         const cy = r.top + r.height / 2;
 
@@ -201,7 +241,6 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
           overlaps = r.right > cur.left && r.left < cur.right;
         }
 
-        // Strongly prefer aligned elements along the movement axis
         const orthoWeight = overlaps ? 1.15 : 3.4;
         const score = primary + ortho * orthoWeight;
 
@@ -221,7 +260,6 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
       const curId = focusedIdRef.current;
       const curNode = curId ? nodesRef.current.get(curId) : null;
 
-      // Allow virtualized lists or explicit containers to intercept directional transitions
       if (curNode && (curNode.scope || 'root') === scopeRef.current && curNode.onArrow) {
         const res = curNode.onArrow(dir);
         if (res === true) return true;
@@ -233,12 +271,11 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
         }
       }
 
-      const candidates = getScopedNodes();
+      const candidates = getScopedCandidates();
       if (candidates.length === 0) return false;
 
       if (!curNode || !curNode.el || (curNode.scope || 'root') !== scopeRef.current) {
-        // Focus the first visible node in the current scope
-        setFocus(candidates[0].id);
+        setFocus(candidates[0].node.id);
         return true;
       }
 
@@ -250,7 +287,7 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
 
       return false;
     },
-    [findBestCandidate, getScopedNodes, setFocus]
+    [findBestCandidate, getScopedCandidates, setFocus]
   );
 
   const triggerEnter = useCallback(() => {
@@ -302,7 +339,6 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
         case 'DOWN':
         case 'LEFT':
         case 'RIGHT': {
-          // If typing inside an input and pressing UP/DOWN, blur input and move spatial focus
           if (editing && (parsed.action === 'UP' || parsed.action === 'DOWN')) {
             (e.target as HTMLElement).blur();
           }
@@ -314,7 +350,6 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
         }
         case 'OK': {
           if (editing) {
-            // Allow Enter inside input to submit or trigger focused node
             const curId = focusedIdRef.current;
             const node = curId ? nodesRef.current.get(curId) : null;
             if (node && node.onEnter) {
@@ -401,25 +436,33 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [moveDirection, triggerEnter]);
+  }, [moveDirection, triggerEnter, setFocus]);
 
-  return (
-    <SpatialContext.Provider
-      value={{
-        focusedId,
-        activeScope: scope,
-        registerNode,
-        unregisterNode,
-        setFocus,
-        moveDirection,
-        setScope,
-        triggerEnter,
-        hasPointerMovedRecently,
-      }}
-    >
-      {children}
-    </SpatialContext.Provider>
+  // Stable context object — never triggers re-renders across focusable children
+  const contextValue = useMemo<SpatialContextValue>(
+    () => ({
+      getFocusedId,
+      registerNode,
+      unregisterNode,
+      setFocus,
+      moveDirection,
+      setScope,
+      triggerEnter,
+      hasPointerMovedRecently,
+    }),
+    [
+      getFocusedId,
+      registerNode,
+      unregisterNode,
+      setFocus,
+      moveDirection,
+      setScope,
+      triggerEnter,
+      hasPointerMovedRecently,
+    ]
   );
+
+  return <SpatialContext.Provider value={contextValue}>{children}</SpatialContext.Provider>;
 };
 
 export function useSpatialNavigation() {
@@ -454,10 +497,9 @@ export function useFocusable(config: FocusNodeConfig) {
         });
       }
     },
-    [ctx, config.id]
+    [ctx]
   );
 
-  // Update node registration when metadata/disabled/scope changes
   useEffect(() => {
     if (elRef.current) {
       ctx.registerNode({
@@ -478,34 +520,46 @@ export function useFocusable(config: FocusNodeConfig) {
     };
   }, [ctx, config.id, config.scope, config.group, config.disabled]);
 
-  const isFocused = ctx.focusedId === config.id;
+  const handleMouseEnter = useCallback(() => {
+    if (!configRef.current.disabled && ctx.hasPointerMovedRecently()) {
+      ctx.setFocus(configRef.current.id, { fromPointer: true, scroll: false });
+    }
+  }, [ctx]);
 
-  const focusProps = {
-    ref: setRef as React.Ref<any>,
-    'data-focus-id': config.id,
-    'data-focused': isFocused ? 'true' : 'false',
-    onMouseEnter: () => {
-      if (!configRef.current.disabled && ctx.hasPointerMovedRecently()) {
-        ctx.setFocus(configRef.current.id, { fromPointer: true, scroll: false });
-      }
-    },
-    onMouseDown: () => {
-      if (!configRef.current.disabled) {
-        ctx.setFocus(configRef.current.id, { fromPointer: true, scroll: false });
-      }
-    },
-    onClick: (e: React.MouseEvent) => {
+  const handleMouseDown = useCallback(() => {
+    if (!configRef.current.disabled) {
+      ctx.setFocus(configRef.current.id, { fromPointer: true, scroll: false });
+    }
+  }, [ctx]);
+
+  const handleClick = useCallback(
+    (e: React.MouseEvent) => {
       e.stopPropagation();
       if (!configRef.current.disabled) {
         ctx.setFocus(configRef.current.id, { fromPointer: true, scroll: false });
         configRef.current.onEnter?.();
       }
     },
-  };
+    [ctx]
+  );
+
+  const setFocusSelf = useCallback(() => {
+    ctx.setFocus(configRef.current.id);
+  }, [ctx]);
+
+  const focusProps = useMemo(
+    () => ({
+      ref: setRef as React.Ref<any>,
+      'data-focus-id': config.id,
+      onMouseEnter: handleMouseEnter,
+      onMouseDown: handleMouseDown,
+      onClick: handleClick,
+    }),
+    [setRef, config.id, handleMouseEnter, handleMouseDown, handleClick]
+  );
 
   return {
-    isFocused,
     focusProps,
-    setFocusSelf: () => ctx.setFocus(config.id),
+    setFocusSelf,
   };
 }

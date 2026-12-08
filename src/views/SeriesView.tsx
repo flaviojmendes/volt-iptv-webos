@@ -102,6 +102,7 @@ const ShowCard: React.FC<ShowCardProps> = React.memo(
               alt={show.title}
               onError={() => setImgErr(true)}
               loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
           ) : (
@@ -254,6 +255,15 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     [shows, favoritesSet, setFocus]
   );
 
+  const favShowCount = useMemo(() => {
+    if (favoritesSet.size === 0) return 0;
+    let count = 0;
+    for (let i = 0; i < shows.length; i++) {
+      if (favoritesSet.has(shows[i].firstChannel.id)) count++;
+    }
+    return count;
+  }, [shows, favoritesSet]);
+
   // STAGE 2: SHOW DETAIL — SEASONS & EPISODES
   if (selectedShow) {
     const activeSeason =
@@ -392,11 +402,6 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
       </div>
     );
   }
-
-  const favShowCount = shows.reduce(
-    (acc, s) => acc + (favoritesSet.has(s.firstChannel.id) ? 1 : 0),
-    0
-  );
 
   return (
     <div className="w-full h-full flex flex-col lg:flex-row overflow-hidden bg-[#09090B]">

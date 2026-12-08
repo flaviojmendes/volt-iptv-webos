@@ -14,7 +14,7 @@ interface EpgGuideViewProps {
 }
 
 const ROW_HEIGHT = 72;
-const OVERSCAN = 4;
+const OVERSCAN = 2;
 const PX_PER_MINUTE = 6.5;
 const TOTAL_HOURS = 6;
 const CHANNEL_COL_WIDTH = 270;

@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 import { AspectRatioMode, Channel, PlayerTrack, StreamTelemetry } from '../types/iptv';
+
+let hlsModulePromise: Promise<typeof import('hls.js')> | null = null;
+function loadHlsModule(): Promise<typeof import('hls.js')> {
+  if (!hlsModulePromise) {
+    hlsModulePromise = import('hls.js');
+  }
+  return hlsModulePromise;
+}
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'retrying' | 'error';
 
@@ -399,80 +407,96 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         activeStreamUrl.toLowerCase().includes('/hls/');
 
       // On LG webOS TV (and Safari), ALWAYS prefer native hardware <video> first
-      // to bypass browser XHR CORS restrictions and decode HLS/MPEG-TS/MP4 in hardware.
-      // Only use hls.js on desktop MSE browsers (Chrome/Firefox) for HLS manifests,
+      // to bypass browser XHR CORS restrictions, decode in hardware, and avoid parsing ~520KB of hls.js!
+      // Only lazy-load hls.js on desktop MSE browsers (Chrome/Firefox) for HLS manifests,
       // or as a secondary fallback on retry #2 if native playback couldn't parse an HLS stream.
-      const useHlsJs =
-        isHlsUrl &&
-        Hls.isSupported() &&
-        (!webosNativeFirst ? !canPlayNativeHls : retryCountRef.current === 2);
+      const shouldTryHlsJs =
+        isHlsUrl && (!webosNativeFirst ? !canPlayNativeHls : retryCountRef.current === 2);
 
-      if (useHlsJs) {
-        const hls = new Hls({
-          enableWorker: true,
-          lowLatencyMode: false,
-          backBufferLength: 20,
-          maxBufferLength: 30,
-          manifestLoadingMaxRetry: 1,
-          manifestLoadingTimeOut: 9000,
-          levelLoadingMaxRetry: 1,
-          fragLoadingMaxRetry: 2,
-        });
-        hlsRef.current = hls;
-
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (cancelled) return;
-          emitTelemetry(channel, hls, video);
-          emitTracks(hls, video);
-          attemptAutoPlay(video, userExplicitlyMutedRef.current);
-        });
-
-        hls.on(Hls.Events.LEVEL_SWITCHED, () => {
-          if (!cancelled) emitTelemetry(channel, hls, video);
-        });
-
-        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
-          if (!cancelled) emitTracks(hls, video);
-        });
-
-        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
-          if (!cancelled) emitTracks(hls, video);
-        });
-
-        hls.on(Hls.Events.ERROR, (_evt, data) => {
-          if (cancelled || !data.fatal) return;
-
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCountRef.current < 1) {
-            retryCountRef.current = 1;
-            updateStatus('retrying', 1, 'RECOVERING MEDIA PIPELINE');
-            hls.recoverMediaError();
-            return;
-          }
-
-          // If hls.js hit a CORS/network failure on a device that can play natively, fall back to native <video>
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && (webosNativeFirst || canPlayNativeHls)) {
-            destroyHls();
-            video.src = activeStreamUrl;
-            video.load();
-            attemptAutoPlay(video, userExplicitlyMutedRef.current);
-            return;
-          }
-
-          const errLabel =
-            data.type === Hls.ErrorTypes.NETWORK_ERROR
-              ? `NETWORK / CORS ERROR (${data.details})`
-              : `PLAYBACK FAULT (${data.details})`;
-          destroyHls();
-          scheduleRecovery(errLabel);
-        });
-
-        hls.loadSource(activeStreamUrl);
-        hls.attachMedia(video);
-      } else {
-        // Native HTML5 <video> hardware pipeline (LG webOS Starfish HLS/MPEG-TS/MP4, zero CORS)
+      const startNativePlayback = () => {
         video.src = activeStreamUrl;
         video.load();
         attemptAutoPlay(video, userExplicitlyMutedRef.current);
+      };
+
+      if (shouldTryHlsJs) {
+        loadHlsModule()
+          .then(({ default: HlsCtor }) => {
+            if (cancelled) return;
+            if (!HlsCtor.isSupported()) {
+              startNativePlayback();
+              return;
+            }
+            const hls = new HlsCtor({
+              enableWorker: true,
+              lowLatencyMode: false,
+              backBufferLength: 10,
+              maxBufferLength: 15,
+              maxMaxBufferLength: 30,
+              maxBufferSize: 20 * 1000 * 1000,
+              manifestLoadingMaxRetry: 1,
+              manifestLoadingTimeOut: 9000,
+              levelLoadingMaxRetry: 1,
+              fragLoadingMaxRetry: 2,
+            });
+            hlsRef.current = hls;
+
+            hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+              if (cancelled) return;
+              emitTelemetry(channel, hls, video);
+              emitTracks(hls, video);
+              attemptAutoPlay(video, userExplicitlyMutedRef.current);
+            });
+
+            hls.on(HlsCtor.Events.LEVEL_SWITCHED, () => {
+              if (!cancelled) emitTelemetry(channel, hls, video);
+            });
+
+            hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, () => {
+              if (!cancelled) emitTracks(hls, video);
+            });
+
+            hls.on(HlsCtor.Events.SUBTITLE_TRACKS_UPDATED, () => {
+              if (!cancelled) emitTracks(hls, video);
+            });
+
+            hls.on(HlsCtor.Events.ERROR, (_evt, data) => {
+              if (cancelled || !data.fatal) return;
+
+              if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR && retryCountRef.current < 1) {
+                retryCountRef.current = 1;
+                updateStatus('retrying', 1, 'RECOVERING MEDIA PIPELINE');
+                hls.recoverMediaError();
+                return;
+              }
+
+              // If hls.js hit a CORS/network failure on a device that can play natively, fall back to native <video>
+              if (
+                data.type === HlsCtor.ErrorTypes.NETWORK_ERROR &&
+                (webosNativeFirst || canPlayNativeHls)
+              ) {
+                destroyHls();
+                startNativePlayback();
+                return;
+              }
+
+              const errLabel =
+                data.type === HlsCtor.ErrorTypes.NETWORK_ERROR
+                  ? `NETWORK / CORS ERROR (${data.details})`
+                  : `PLAYBACK FAULT (${data.details})`;
+              destroyHls();
+              scheduleRecovery(errLabel);
+            });
+
+            hls.loadSource(activeStreamUrl);
+            hls.attachMedia(video);
+          })
+          .catch(() => {
+            if (!cancelled) startNativePlayback();
+          });
+      } else {
+        // Native HTML5 <video> hardware pipeline (LG webOS Starfish HLS/MPEG-TS/MP4, zero CORS, zero hls.js heap)
+        startNativePlayback();
       }
 
       return () => {

@@ -53,10 +53,35 @@ function openDB(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-// In-memory fallback if IndexedDB is restricted (e.g., private webview)
+// Single-entry fallback ONLY when IndexedDB is unavailable or quota-exceeded
+// (never retains multiple 300K-item playlists in RAM at the same time)
 const memPlaylists = new Map<string, PlaylistMeta>();
-const memChannels = new Map<string, Channel[]>();
-const memEpg = new Map<string, Record<string, EpgProgram[]>>();
+let fallbackChannelPlaylistId: string | null = null;
+let fallbackChannels: Channel[] | null = null;
+let fallbackEpgPlaylistId: string | null = null;
+let fallbackEpg: Record<string, EpgProgram[]> | null = null;
+
+function setFallbackData(
+  playlistId: string,
+  channels: Channel[],
+  epgMap: Record<string, EpgProgram[]>
+) {
+  fallbackChannelPlaylistId = playlistId;
+  fallbackChannels = channels;
+  fallbackEpgPlaylistId = playlistId;
+  fallbackEpg = epgMap;
+}
+
+function clearFallbackData(playlistId?: string) {
+  if (!playlistId || fallbackChannelPlaylistId === playlistId) {
+    fallbackChannelPlaylistId = null;
+    fallbackChannels = null;
+  }
+  if (!playlistId || fallbackEpgPlaylistId === playlistId) {
+    fallbackEpgPlaylistId = null;
+    fallbackEpg = null;
+  }
+}
 
 export async function savePlaylistBundle(
   meta: PlaylistMeta,
@@ -64,11 +89,12 @@ export async function savePlaylistBundle(
   epgMap: Record<string, EpgProgram[]>
 ): Promise<void> {
   memPlaylists.set(meta.id, meta);
-  memChannels.set(meta.id, channels);
-  memEpg.set(meta.id, epgMap);
 
   const db = await openDB();
-  if (!db) return;
+  if (!db) {
+    setFallbackData(meta.id, channels, epgMap);
+    return;
+  }
 
   return new Promise((resolve, reject) => {
     try {
@@ -76,9 +102,17 @@ export async function savePlaylistBundle(
       tx.objectStore(STORE_PLAYLISTS).put(meta);
       tx.objectStore(STORE_CHANNELS).put(channels, meta.id);
       tx.objectStore(STORE_EPG).put(epgMap, meta.id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => {
+        // IndexedDB persisted safely — release any duplicate in-memory fallback reference
+        clearFallbackData();
+        resolve();
+      };
+      tx.onerror = () => {
+        setFallbackData(meta.id, channels, epgMap);
+        reject(tx.error);
+      };
     } catch (err) {
+      setFallbackData(meta.id, channels, epgMap);
       reject(err);
     }
   });
@@ -107,8 +141,8 @@ export async function listPlaylists(): Promise<PlaylistMeta[]> {
 }
 
 export async function loadPlaylistChannels(playlistId: string): Promise<Channel[]> {
-  if (memChannels.has(playlistId)) {
-    return memChannels.get(playlistId) || [];
+  if (fallbackChannelPlaylistId === playlistId && fallbackChannels) {
+    return fallbackChannels;
   }
   const db = await openDB();
   if (!db) return [];
@@ -118,9 +152,7 @@ export async function loadPlaylistChannels(playlistId: string): Promise<Channel[
       const tx = db.transaction(STORE_CHANNELS, 'readonly');
       const req = tx.objectStore(STORE_CHANNELS).get(playlistId);
       req.onsuccess = () => {
-        const list = (req.result as Channel[]) || [];
-        memChannels.set(playlistId, list);
-        resolve(list);
+        resolve((req.result as Channel[]) || []);
       };
       req.onerror = () => resolve([]);
     } catch {
@@ -132,8 +164,8 @@ export async function loadPlaylistChannels(playlistId: string): Promise<Channel[
 export async function loadPlaylistEpg(
   playlistId: string
 ): Promise<Record<string, EpgProgram[]>> {
-  if (memEpg.has(playlistId)) {
-    return memEpg.get(playlistId) || {};
+  if (fallbackEpgPlaylistId === playlistId && fallbackEpg) {
+    return fallbackEpg;
   }
   const db = await openDB();
   if (!db) return {};
@@ -143,9 +175,7 @@ export async function loadPlaylistEpg(
       const tx = db.transaction(STORE_EPG, 'readonly');
       const req = tx.objectStore(STORE_EPG).get(playlistId);
       req.onsuccess = () => {
-        const map = (req.result as Record<string, EpgProgram[]>) || {};
-        memEpg.set(playlistId, map);
-        resolve(map);
+        resolve((req.result as Record<string, EpgProgram[]>) || {});
       };
       req.onerror = () => resolve({});
     } catch {
@@ -156,8 +186,7 @@ export async function loadPlaylistEpg(
 
 export async function deletePlaylistBundle(playlistId: string): Promise<void> {
   memPlaylists.delete(playlistId);
-  memChannels.delete(playlistId);
-  memEpg.delete(playlistId);
+  clearFallbackData(playlistId);
 
   const db = await openDB();
   if (!db) return;

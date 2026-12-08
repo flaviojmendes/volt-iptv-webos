@@ -1,11 +1,43 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AppView, Channel, PlayerTrack, PlaylistMeta } from '../types/iptv';
 import { BrutalButton, formatFullClock } from './BrutalUI';
+
+/**
+ * Self-contained minute-aligned clock so the root App tree never re-renders
+ * just to update HH:MM in the header or fullscreen OSD.
+ */
+export const LiveClock: React.FC<{ className?: string }> = React.memo(({ className = '' }) => {
+  const [timeStr, setTimeStr] = useState<string>(() => formatFullClock(Date.now()));
+
+  useEffect(() => {
+    let intervalId: number | null = null;
+    const sync = () => setTimeStr(formatFullClock(Date.now()));
+    const msToNextMinute = 60000 - (Date.now() % 60000) + 50;
+    const timeoutId = window.setTimeout(() => {
+      sync();
+      intervalId = window.setInterval(sync, 60000);
+    }, msToNextMinute);
+
+    const onVisibility = () => {
+      if (!document.hidden) sync();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      if (intervalId !== null) window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  return <span className={className}>{timeStr}</span>;
+});
+
+LiveClock.displayName = 'LiveClock';
 
 interface TopNavBarProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
-  nowMs: number;
   activePlaylist: PlaylistMeta | null;
   channelCount: number;
   liveCount?: number;
@@ -13,10 +45,9 @@ interface TopNavBarProps {
   seriesShowCount?: number;
 }
 
-export const TopNavBar: React.FC<TopNavBarProps> = ({
+export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
   activeView,
   onSelectView,
-  nowMs,
   activePlaylist,
   channelCount,
   liveCount = 0,
@@ -92,13 +123,13 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             TV Sync
           </a>
         )}
-        <span className="font-tv-mono text-xs lg:text-base text-muted font-medium">
-          {formatFullClock(nowMs)}
-        </span>
+        <LiveClock className="font-tv-mono text-xs lg:text-base text-muted font-medium" />
       </div>
     </header>
   );
-};
+});
+
+TopNavBar.displayName = 'TopNavBar';
 
 interface RemoteLegendBarProps {
   onColorPress: (color: 'RED' | 'GREEN' | 'YELLOW' | 'BLUE') => void;
@@ -107,7 +138,7 @@ interface RemoteLegendBarProps {
   onSelectView?: (view: AppView) => void;
 }
 
-export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = ({
+export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = React.memo(({
   onColorPress,
   isFavorite = false,
   activeView,
@@ -199,7 +230,9 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = ({
     </footer>
     </>
   );
-};
+});
+
+RemoteLegendBar.displayName = 'RemoteLegendBar';
 
 interface NumericZapHudProps {
   digits: string;

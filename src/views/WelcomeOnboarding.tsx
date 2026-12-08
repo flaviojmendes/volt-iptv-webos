@@ -21,6 +21,7 @@ interface WelcomeOnboardingProps {
   onLoadDemo: () => Promise<boolean>;
   onImportM3UUrl: (url: string, name?: string) => Promise<boolean>;
   onImportM3UText: (text: string, name?: string) => Promise<boolean>;
+  onImportM3UFile?: (file: File) => Promise<boolean>;
   onImportXtream: (creds: XtreamCredentials) => Promise<boolean>;
   onComplete: () => void;
 }
@@ -81,6 +82,7 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
   onLoadDemo,
   onImportM3UUrl,
   onImportM3UText,
+  onImportM3UFile,
   onImportXtream,
   onComplete,
 }) => {
@@ -188,7 +190,9 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
   useEffect(() => {
     if (step !== 2) return;
     pollPhoneSync(false);
-    const id = window.setInterval(() => pollPhoneSync(false), 3000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) pollPhoneSync(false);
+    }, 5000);
     return () => window.clearInterval(id);
   }, [step, pollPhoneSync]);
 
@@ -207,9 +211,14 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
     if (!file) return;
     setUploadingFileName(file.name);
     try {
-      const text = await file.text();
-      const label = file.name.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Uploaded M3U';
-      const ok = await onImportM3UText(text, label);
+      let ok = false;
+      if (onImportM3UFile) {
+        ok = await onImportM3UFile(file);
+      } else {
+        const text = await file.text();
+        const label = file.name.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Uploaded M3U';
+        ok = await onImportM3UText(text, label);
+      }
       if (ok) setStep(3);
     } finally {
       setUploadingFileName(null);

@@ -128,11 +128,13 @@ export const CompanionPairPage: React.FC = () => {
     [apiBase, rememberTv]
   );
 
-  // Fetch & poll active TV state every 5s to keep online heartbeat fresh
+  // Fetch & poll active TV state every 5s to keep online heartbeat fresh (pauses when tab hidden)
   useEffect(() => {
     if (!activeCode || activeCode.length < 4) return;
     fetchDeviceState(activeCode, false);
-    const id = window.setInterval(() => fetchDeviceState(activeCode, true), 5000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) fetchDeviceState(activeCode, true);
+    }, 5000);
     return () => window.clearInterval(id);
   }, [activeCode, fetchDeviceState]);
 

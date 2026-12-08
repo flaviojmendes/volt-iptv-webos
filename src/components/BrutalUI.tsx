@@ -30,7 +30,7 @@ interface BrutalButtonProps {
   children: React.ReactNode;
 }
 
-export const BrutalButton: React.FC<BrutalButtonProps> = ({
+export const BrutalButton: React.FC<BrutalButtonProps> = React.memo(({
   focusId,
   scope = 'root',
   group,
@@ -82,14 +82,16 @@ export const BrutalButton: React.FC<BrutalButtonProps> = ({
       {children}
     </button>
   );
-};
+});
+
+BrutalButton.displayName = 'BrutalButton';
 
 interface ChannelLogoProps {
   channel: Channel;
   size?: 'sm' | 'md' | 'lg';
 }
 
-export const ChannelLogoBadge: React.FC<ChannelLogoProps> = ({ channel, size = 'md' }) => {
+export const ChannelLogoBadge: React.FC<ChannelLogoProps> = React.memo(({ channel, size = 'md' }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
   const initials =
@@ -120,6 +122,7 @@ export const ChannelLogoBadge: React.FC<ChannelLogoProps> = ({ channel, size = '
           onError={() => setImgFailed(true)}
           className="w-full h-full object-contain p-1"
           loading="lazy"
+          decoding="async"
         />
       ) : (
         <span className="font-tv-mono font-semibold text-muted focus-ink tracking-tight leading-none">
@@ -128,4 +131,6 @@ export const ChannelLogoBadge: React.FC<ChannelLogoProps> = ({ channel, size = '
       )}
     </div>
   );
-};
+});
+
+ChannelLogoBadge.displayName = 'ChannelLogoBadge';

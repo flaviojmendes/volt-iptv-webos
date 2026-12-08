@@ -22,6 +22,7 @@ interface OnboardingViewProps {
   onLoadStressTest: () => void;
   onImportM3UUrl: (url: string, name?: string) => void;
   onImportM3UText: (text: string, name?: string) => void;
+  onImportM3UFile?: (file: File) => Promise<boolean>;
   onImportXtream: (creds: XtreamCredentials) => void;
   onSelectPlaylist: (id: string) => void;
   onDeletePlaylist: (id: string) => void;
@@ -82,6 +83,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   onLoadStressTest,
   onImportM3UUrl,
   onImportM3UText,
+  onImportM3UFile,
   onImportXtream,
   onSelectPlaylist,
   onDeletePlaylist,
@@ -180,7 +182,9 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
   useEffect(() => {
     syncWithCloud(false);
-    const timer = window.setInterval(() => syncWithCloud(false), 3000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) syncWithCloud(false);
+    }, 5000);
     return () => window.clearInterval(timer);
   }, [syncWithCloud]);
 
@@ -189,9 +193,13 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
     if (!file) return;
     setUploadingFileName(file.name);
     try {
-      const text = await file.text();
-      const label = file.name.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Uploaded M3U';
-      await onImportM3UText(text, label);
+      if (onImportM3UFile) {
+        await onImportM3UFile(file);
+      } else {
+        const text = await file.text();
+        const label = file.name.replace(/\.(m3u8?|txt)$/i, '').trim() || 'Uploaded M3U';
+        await onImportM3UText(text, label);
+      }
     } finally {
       setUploadingFileName(null);
       if (fileInputRef.current) fileInputRef.current.value = '';

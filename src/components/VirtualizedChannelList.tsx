@@ -19,7 +19,7 @@ interface VirtualizedChannelListProps {
 }
 
 const ROW_HEIGHT = 74;
-const OVERSCAN = 6;
+const OVERSCAN = 3;
 
 interface ChannelRowProps {
   channel: Channel;

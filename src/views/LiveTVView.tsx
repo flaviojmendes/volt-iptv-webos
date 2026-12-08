@@ -6,6 +6,7 @@ import { BrutalButton, formatClockTime } from '../components/BrutalUI';
 import { VirtualizedChannelList } from '../components/VirtualizedChannelList';
 import { PlaybackStatus, VideoPlayer, VideoPlayerHandle } from '../components/VideoPlayer';
 import { Direction, useFocusable, useSpatialNavigation } from '../navigation/SpatialNavigation';
+import { useIsMobile } from '../utils/useIsMobile';
 
 interface LiveTVViewProps {
   channels: Channel[];
@@ -89,6 +90,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   scope = 'root',
 }) => {
   const { setFocus } = useSpatialNavigation();
+  const isMobile = useIsMobile();
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [highlightedChannel, setHighlightedChannel] = useState<Channel | null>(
     (activeChannel && channels.some((c) => c.id === activeChannel.id) ? activeChannel : channels[0]) ||
@@ -115,21 +117,31 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChannel?.id, channels]);
 
-  // Clean, deduplicated Live TV groups (strips redundant CANAIS / BR prefixes, preserves natural order)
-  const { systemCategories, groupCategories, groupByChannelId } = useMemo(() => {
+  // Clean, deduplicated Live TV groups — computed ONLY when `channels` changes (not on fav/recent toggles!)
+  const { groupCategories, groupByChannelId, liveIdSet } = useMemo(() => {
     const { groups, groupByChannelId: map } = buildCleanGroups(channels, 'live');
-    const liveIds = new Set(channels.map((c) => c.id));
-    const favCount = channels.reduce((acc, c) => acc + (favoritesSet.has(c.id) ? 1 : 0), 0);
-    const recentCount = recentChannelIds.filter((id) => liveIds.has(id)).length;
+    const ids = new Set<string>();
+    for (let i = 0; i < channels.length; i++) ids.add(channels[i].id);
+    return { groupCategories: groups, groupByChannelId: map, liveIdSet: ids };
+  }, [channels]);
 
-    const sys: CategoryItem[] = [
+  const systemCategories = useMemo<CategoryItem[]>(() => {
+    let favCount = 0;
+    if (favoritesSet.size > 0) {
+      favoritesSet.forEach((id) => {
+        if (liveIdSet.has(id)) favCount++;
+      });
+    }
+    let recentCount = 0;
+    for (let i = 0; i < recentChannelIds.length; i++) {
+      if (liveIdSet.has(recentChannelIds[i])) recentCount++;
+    }
+    return [
       { id: 'ALL', label: 'All Live', count: channels.length },
       { id: 'FAVORITES', label: 'Favorites', count: favCount },
       { id: 'RECENT', label: 'Recent', count: recentCount },
     ];
-
-    return { systemCategories: sys, groupCategories: groups, groupByChannelId: map };
-  }, [channels, favoritesSet, recentChannelIds]);
+  }, [channels.length, favoritesSet, recentChannelIds, liveIdSet]);
 
   useEffect(() => {
     if (
@@ -272,15 +284,18 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
           className="relative w-full bg-black border-b border-[#1D1D23]"
           style={{ aspectRatio: '16 / 9', maxHeight: '34vh' }}
         >
-          <VideoPlayer
-            channel={previewChannel}
-            aspectRatio={aspectRatio}
-            muted={false}
-            compact
-            onStatusChange={(st) => setPreviewStatus(st)}
-            onTelemetryChange={handleTelemetry}
-            onTracksChange={onTracksChange}
-          />
+          {isMobile && (
+            <VideoPlayer
+              ref={playerRef}
+              channel={previewChannel}
+              aspectRatio={aspectRatio}
+              muted={false}
+              compact
+              onStatusChange={(st) => setPreviewStatus(st)}
+              onTelemetryChange={handleTelemetry}
+              onTracksChange={onTracksChange}
+            />
+          )}
           <div className="absolute top-2.5 left-2.5 z-20 flex items-center space-x-2 pointer-events-none">
             <span className="bg-black/75 border border-white/10 text-paper font-tv-mono text-[10px] px-2 py-0.5 flex items-center">
               <span className="w-1.5 h-1.5 bg-[#E11D48] inline-block mr-1.5 animate-hard-blink" />
@@ -424,16 +439,18 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
           className="tv-focusable-frame relative w-full bg-black border border-[#232329] shrink-0"
           style={{ aspectRatio: '16 / 9', maxHeight: '46%' }}
         >
-          <VideoPlayer
-            ref={playerRef}
-            channel={previewChannel}
-            aspectRatio={aspectRatio}
-            muted={false}
-            compact
-            onStatusChange={(st) => setPreviewStatus(st)}
-            onTelemetryChange={handleTelemetry}
-            onTracksChange={onTracksChange}
-          />
+          {!isMobile && (
+            <VideoPlayer
+              ref={playerRef}
+              channel={previewChannel}
+              aspectRatio={aspectRatio}
+              muted={false}
+              compact
+              onStatusChange={(st) => setPreviewStatus(st)}
+              onTelemetryChange={handleTelemetry}
+              onTracksChange={onTracksChange}
+            />
+          )}
 
           <div className="absolute top-3 left-3 z-20 flex items-center space-x-2 pointer-events-none">
             <span className="bg-black/75 border border-white/10 text-paper font-tv-mono text-[11px] px-2 py-0.5 flex items-center">
