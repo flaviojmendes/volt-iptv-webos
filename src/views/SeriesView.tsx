@@ -2,7 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Channel, SeriesEpisode, SeriesShow, WatchProgressEntry } from '../types/iptv';
 import { GroupSummary, normalizeText } from '../utils/catalog';
 import { formatPlaybackTime, formatTimeLeft } from '../storage/db';
-import { fetchTitleMetadata, TitleMetadata } from '../services/metadata';
+import {
+  fetchSeasonMetadata,
+  fetchTitleMetadata,
+  SeasonEpisodeMeta,
+  TitleMetadata,
+} from '../services/metadata';
 import { BrutalButton } from '../components/BrutalUI';
 import { TrailerPreview } from '../components/TrailerPreview';
 import { CatalogItem, CatalogRail, NetflixCatalog } from '../components/NetflixCatalog';
@@ -33,6 +38,7 @@ const EP_PREVIEW_DELAY_MS = 850;
 interface EpisodeCardProps {
   episode: SeriesEpisode;
   showLogo?: string;
+  epMeta?: SeasonEpisodeMeta;
   progress?: WatchProgressEntry;
   scope: string;
   isTrailerActive: boolean;
@@ -47,6 +53,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
   ({
     episode,
     showLogo,
+    epMeta,
     progress,
     scope,
     isTrailerActive,
@@ -59,7 +66,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
     const epId = episode.channel.id;
     const [imgErr, setImgErr] = useState(false);
     const [playing, setPlaying] = useState(false);
-    const thumb = showLogo;
+    const thumb = epMeta?.stillUrl || showLogo;
 
     useEffect(() => {
       if (!isTrailerActive) setPlaying(false);
@@ -167,12 +174,20 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
             <div className="flex items-center justify-between space-x-2 font-tv-mono text-[11px] text-muted">
               <span className="text-volt font-semibold">
                 Episode {String(episode.episode).padStart(2, '0')}
+                {epMeta?.runtimeMin ? ` · ${epMeta.runtimeMin}m` : ''}
               </span>
-              <span className="uppercase">{episode.channel.format}</span>
+              <span className="uppercase">
+                {epMeta?.rating ? `★ ${epMeta.rating.toFixed(1)}` : episode.channel.format}
+              </span>
             </div>
-            <div className="font-tv-display text-sm sm:text-base text-paper mt-1 line-clamp-2 leading-snug">
-              {episode.channel.name}
+            <div className="font-tv-display text-sm sm:text-base text-paper mt-1 truncate leading-snug">
+              {epMeta?.name || episode.channel.name}
             </div>
+            {epMeta?.synopsis && (
+              <p className="text-xs text-muted mt-1 line-clamp-2 leading-relaxed">
+                {epMeta.synopsis}
+              </p>
+            )}
           </div>
 
           <div className="mt-2.5 flex items-center justify-between font-tv-mono text-[11px] text-muted">
@@ -221,6 +236,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   const [detailMuted, setDetailMuted] = useState(true);
   const [heroDetailPlaying, setHeroDetailPlaying] = useState(false);
   const [showMeta, setShowMeta] = useState<TitleMetadata | null>(null);
+  const [seasonEpMeta, setSeasonEpMeta] = useState<Map<number, SeasonEpisodeMeta>>(new Map());
   const detailTimerRef = useRef<number | null>(null);
 
   // Index series episode progress by channelId, url, and normalized seriesKey
@@ -320,6 +336,25 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     setShowMeta(null);
     return clearDetailTimer;
   }, [selectedShow, setFocus, clearDetailTimer, findShowResume]);
+
+  // Fetch TMDB per-episode stills, titles & synopses whenever tmdbId or active season changes
+  useEffect(() => {
+    if (!selectedShow || !showMeta?.tmdbId) {
+      setSeasonEpMeta(new Map());
+      return;
+    }
+    let cancelled = false;
+    fetchSeasonMetadata(showMeta.tmdbId, selectedSeasonNum)
+      .then((m) => {
+        if (!cancelled) setSeasonEpMeta(m);
+      })
+      .catch(() => {
+        if (!cancelled) setSeasonEpMeta(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedShow, showMeta?.tmdbId, selectedSeasonNum]);
 
   const handleEpisodeHover = useCallback(
     (epId: string) => {
@@ -529,6 +564,8 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
       detailPreviewTarget?.mode === 'episode' ? detailPreviewTarget.epId : null;
     const isHeroDetailPreview = detailPreviewTarget?.mode === 'hero';
 
+    const showHeroBg = showMeta?.backdropUrl || showMeta?.posterUrl || selectedShow.logo;
+
     return (
       <div
         onScroll={() => {
@@ -538,13 +575,13 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
         className="w-full h-full flex flex-col bg-[#09090B] overflow-y-auto overflow-x-hidden"
       >
         {/* Full-Width Cinematic Show Hero Banner with Live Trailer Preview */}
-        <div className="relative w-full min-h-[240px] lg:min-h-[320px] border-b border-[#232329] bg-[#0C0C0F] overflow-hidden flex items-end shrink-0">
-          {selectedShow.logo && (
+        <div className="relative w-full min-h-[260px] lg:min-h-[360px] border-b border-[#232329] bg-[#0C0C0F] overflow-hidden flex items-end shrink-0">
+          {showHeroBg && (
             <img
-              src={selectedShow.logo}
+              src={showHeroBg}
               alt={selectedShow.title}
               decoding="async"
-              className="absolute inset-0 w-full h-full object-cover opacity-45"
+              className="absolute inset-0 w-full h-full object-cover object-center opacity-50"
             />
           )}
 
@@ -597,11 +634,23 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
               <span className="bg-volt text-ink font-bold uppercase tracking-widest px-2 py-0.5">
                 Series
               </span>
-              <span className="text-paper/90">{selectedShow.group}</span>
-              {selectedShow.year && (
+              {showMeta?.rating && (
+                <span className="text-volt font-bold">★ {showMeta.rating.toFixed(1)}</span>
+              )}
+              {showMeta?.advisoryRating && (
+                <span className="border border-[#3F3F4A] text-paper px-1.5 py-0.5 text-[10px]">
+                  {showMeta.advisoryRating}
+                </span>
+              )}
+              <span className="text-paper/90">
+                {showMeta?.genres && showMeta.genres.length > 0
+                  ? showMeta.genres.join(' · ')
+                  : selectedShow.group}
+              </span>
+              {(selectedShow.year || showMeta?.releaseYear) && (
                 <>
                   <span>·</span>
-                  <span>{selectedShow.year}</span>
+                  <span>{selectedShow.year || showMeta?.releaseYear}</span>
                 </>
               )}
               <span>·</span>
@@ -614,13 +663,22 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
             </div>
 
             <h1 className="font-tv-display text-2xl sm:text-4xl lg:text-5xl text-paper mt-2 leading-tight">
-              {selectedShow.title}
+              {showMeta?.title || selectedShow.title}
             </h1>
 
             {showMeta?.synopsis && (
-              <p className="mt-2.5 max-w-2xl text-xs sm:text-sm text-paper/80 leading-relaxed line-clamp-3">
+              <p className="mt-2.5 max-w-2xl text-xs sm:text-sm text-paper/85 leading-relaxed line-clamp-3">
                 {showMeta.synopsis}
               </p>
+            )}
+
+            {showMeta?.cast && showMeta.cast.length > 0 && (
+              <div className="mt-2 font-tv-mono text-xs text-muted truncate max-w-2xl">
+                Elenco:{' '}
+                <span className="text-paper/85">
+                  {showMeta.cast.map((c) => c.name).join(', ')}
+                </span>
+              </div>
             )}
 
             {showResume && (
@@ -709,7 +767,8 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
                 <EpisodeCard
                   key={ep.channel.id}
                   episode={ep}
-                  showLogo={selectedShow.logo}
+                  showLogo={showMeta?.backdropUrl || selectedShow.logo}
+                  epMeta={seasonEpMeta.get(ep.episode)}
                   progress={epProg}
                   scope={scope}
                   isTrailerActive={activeEpKey === ep.channel.id}

@@ -467,22 +467,27 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     const is4K = RE_4K.test(selectedMovie.name) || RE_4K.test(cleanGrp);
     const isSubtitled = RE_SUB.test(selectedMovie.name) || /legendad/i.test(cleanGrp);
     const displayYear = selectedMovie.year || detailMeta?.releaseYear;
-    const displayGenre = detailMeta?.genre || cleanGrp;
-    const displayTitle = cleanSearchTitle(selectedMovie.name) || selectedMovie.name;
+    const displayGenres =
+      detailMeta?.genres && detailMeta.genres.length > 0
+        ? detailMeta.genres.join(' · ')
+        : detailMeta?.genre || cleanGrp;
+    const displayTitle = detailMeta?.title || cleanSearchTitle(selectedMovie.name) || selectedMovie.name;
     const posterUrl =
+      detailMeta?.posterUrl ||
       (selectedMovie.logo && !brokenLogos.has(selectedMovie.logo) ? selectedMovie.logo : undefined) ||
       detailMeta?.artworkUrl;
+    const heroBackdropUrl = detailMeta?.backdropUrl || posterUrl;
 
     return (
       <div className="w-full h-full flex flex-col bg-[#09090B] overflow-y-auto overflow-x-hidden">
         {/* Full-Width Cinematic Movie Hero Stage */}
-        <div className="relative w-full min-h-[340px] lg:min-h-[430px] border-b border-[#232329] bg-[#0C0C0F] overflow-hidden flex items-end shrink-0">
-          {posterUrl && (
+        <div className="relative w-full min-h-[360px] lg:min-h-[450px] border-b border-[#232329] bg-[#0C0C0F] overflow-hidden flex items-end shrink-0">
+          {heroBackdropUrl && (
             <img
-              src={posterUrl}
+              src={heroBackdropUrl}
               alt={displayTitle}
               decoding="async"
-              className="absolute inset-0 w-full h-full object-cover object-center opacity-45"
+              className="absolute inset-0 w-full h-full object-cover object-center opacity-50"
             />
           )}
 
@@ -549,6 +554,11 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
                 <span className="bg-volt text-ink font-bold uppercase tracking-widest px-2 py-0.5">
                   Movie
                 </span>
+                {detailMeta?.rating && (
+                  <span className="text-volt font-bold">
+                    ★ {detailMeta.rating.toFixed(1)}
+                  </span>
+                )}
                 {displayYear && <span className="text-paper font-semibold">{displayYear}</span>}
                 {detailMeta?.runtimeMin && (
                   <>
@@ -562,7 +572,7 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
                   </span>
                 )}
                 <span>·</span>
-                <span className="text-paper/85">{displayGenre}</span>
+                <span className="text-paper/85">{displayGenres}</span>
                 <span>·</span>
                 <span className="border border-[#2C2C35] px-1.5 py-0.5 text-[10px] uppercase">
                   {is4K ? '4K UHD' : selectedMovie.format.toUpperCase()}
@@ -575,6 +585,12 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
               <h1 className="font-tv-display text-2xl sm:text-4xl lg:text-5xl text-paper mt-2.5 leading-tight">
                 {displayTitle}
               </h1>
+
+              {detailMeta?.tagline && (
+                <div className="font-tv-sans text-xs sm:text-sm text-volt/90 italic mt-1">
+                  “{detailMeta.tagline}”
+                </div>
+              )}
 
               {/* Real Synopsis / Overview */}
               <div className="mt-3 max-w-2xl">
@@ -597,11 +613,21 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
                   </p>
                 )}
 
-                {detailMeta?.director && (
-                  <div className="mt-2 font-tv-mono text-xs text-muted">
-                    Director: <span className="text-paper/90">{detailMeta.director}</span>
-                  </div>
-                )}
+                <div className="mt-2.5 space-y-1 font-tv-mono text-xs text-muted">
+                  {detailMeta?.director && (
+                    <div>
+                      Direção: <span className="text-paper/90">{detailMeta.director}</span>
+                    </div>
+                  )}
+                  {detailMeta?.cast && detailMeta.cast.length > 0 && (
+                    <div className="truncate">
+                      Elenco:{' '}
+                      <span className="text-paper/85">
+                        {detailMeta.cast.map((c) => c.name).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Continue Watching Progress Bar */}

@@ -1,11 +1,41 @@
+import { getCompanionBaseUrl } from '../config/companion';
+
+export interface CastMember {
+  name: string;
+  character?: string;
+  profileUrl?: string;
+}
+
 export interface TitleMetadata {
+  source?: 'tmdb' | 'itunes' | 'wikipedia';
+  tmdbId?: number;
+  imdbId?: string;
+  title?: string;
+  originalTitle?: string;
+  tagline?: string;
   synopsis?: string;
+  rating?: number;
+  voteCount?: number;
   director?: string;
   runtimeMin?: number;
   advisoryRating?: string;
   genre?: string;
+  genres?: string[];
+  cast?: CastMember[];
+  backdropUrl?: string;
+  posterUrl?: string;
   artworkUrl?: string;
   releaseYear?: string;
+}
+
+export interface SeasonEpisodeMeta {
+  episode: number;
+  name?: string;
+  synopsis?: string;
+  stillUrl?: string;
+  runtimeMin?: number;
+  rating?: number;
+  airDate?: string;
 }
 
 const TAG_CLEAN_RE =
@@ -14,6 +44,7 @@ const YEAR_RE = /\s*[\[(]((?:19|20)\d{2})[\])]\s*/g;
 const TRAILING_QUAL_RE = /\s+(?:4K|UHD|FHD|HD|SD|H265|HEVC|LEG|DUB|DUBLADO|LEGENDADO)\s*$/i;
 
 const metaCache = new Map<string, TitleMetadata | null>();
+const seasonCache = new Map<string, Map<number, SeasonEpisodeMeta>>();
 
 export function cleanSearchTitle(rawName: string): string {
   return (rawName || '')
@@ -25,7 +56,7 @@ export function cleanSearchTitle(rawName: string): string {
     .trim();
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<any | null> {
+async function fetchJsonWithTimeout(url: string, timeoutMs = 4500): Promise<any | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
@@ -37,6 +68,25 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 4000): Promise<any 
   } finally {
     if (timer !== null) window.clearTimeout(timer);
   }
+}
+
+async function queryBackendTmdb(
+  cleanTitle: string,
+  year: string | undefined,
+  kind: 'movie' | 'series'
+): Promise<TitleMetadata | null> {
+  const baseUrl = getCompanionBaseUrl();
+  const params = new URLSearchParams({
+    kind,
+    title: cleanTitle,
+  });
+  if (year) params.set('year', year);
+
+  const data = await fetchJsonWithTimeout(`${baseUrl}/api/metadata?${params.toString()}`, 5500);
+  if (data?.configured && data?.metadata) {
+    return data.metadata as TitleMetadata;
+  }
+  return null;
 }
 
 async function queryItunes(
@@ -56,8 +106,6 @@ async function queryItunes(
   if (results.length === 0) return null;
 
   const lowerClean = cleanTitle.toLowerCase();
-
-  // Score matches by exact/prefix title similarity and matching release year
   let best: any = null;
   let bestScore = -1;
 
@@ -73,9 +121,7 @@ async function queryItunes(
     else if (rTitle.includes(lowerClean)) score += 35;
     else score += 10;
 
-    if (year && typeof r.releaseDate === 'string' && r.releaseDate.startsWith(year)) {
-      score += 45;
-    }
+    if (year && typeof r.releaseDate === 'string' && r.releaseDate.startsWith(year)) score += 45;
     if (rDesc.length > 80) score += 15;
 
     if (score > bestScore) {
@@ -100,11 +146,14 @@ async function queryItunes(
       : undefined;
 
   return {
+    source: 'itunes',
     synopsis: synopsis || undefined,
     director: kind === 'movie' && best.artistName ? String(best.artistName) : undefined,
     runtimeMin,
     advisoryRating: best.contentAdvisoryRating ? String(best.contentAdvisoryRating) : undefined,
     genre: best.primaryGenreName ? String(best.primaryGenreName) : undefined,
+    genres: best.primaryGenreName ? [String(best.primaryGenreName)] : undefined,
+    posterUrl: artworkUrl,
     artworkUrl,
     releaseYear,
   };
@@ -139,14 +188,17 @@ async function queryWikipediaSummary(
   if (!extract || extract.length < 40) return null;
 
   return {
+    source: 'wikipedia',
     synopsis: extract,
     artworkUrl: summaryData?.originalimage?.source || summaryData?.thumbnail?.source || undefined,
   };
 }
 
 /**
- * Fetches rich Movie / Series metadata (synopsis, runtime, rating, director, genre) on demand
- * with a bounded in-memory LRU cache (max 120 items) and zero API key requirement.
+ * Fetches rich Movie / Series metadata:
+ * 1. Primary: Redis-cached `/api/metadata` powered by TMDB (pt-BR synopsis, 16:9 backdrop,
+ *    TMDB rating, Brazilian age certification, cast, director, runtime, and tmdbId)
+ * 2. Fallback: iTunes BR/US -> Wikipedia PT/EN
  */
 export async function fetchTitleMetadata(
   rawTitle: string,
@@ -161,7 +213,10 @@ export async function fetchTitleMetadata(
     return metaCache.get(cacheKey) || null;
   }
 
-  let result = await queryItunes(cleanTitle, year, kind, 'br');
+  let result = await queryBackendTmdb(cleanTitle, year, kind);
+  if (!result) {
+    result = await queryItunes(cleanTitle, year, kind, 'br');
+  }
   if (!result) {
     result = await queryItunes(cleanTitle, year, kind, 'us');
   }
@@ -172,10 +227,45 @@ export async function fetchTitleMetadata(
     result = await queryWikipediaSummary(cleanTitle, kind, 'en');
   }
 
-  if (metaCache.size >= 120) {
+  if (metaCache.size >= 160) {
     const oldestKey = metaCache.keys().next().value;
     if (oldestKey) metaCache.delete(oldestKey);
   }
   metaCache.set(cacheKey, result);
   return result;
+}
+
+/**
+ * Fetches per-episode TMDB metadata (official 16:9 still, pt-BR title, synopsis & runtime)
+ * for a TV season, cached in-memory and in Redis for 14 days.
+ */
+export async function fetchSeasonMetadata(
+  tmdbId: number,
+  seasonNumber: number
+): Promise<Map<number, SeasonEpisodeMeta>> {
+  const cacheKey = `${tmdbId}:${seasonNumber}`;
+  const existing = seasonCache.get(cacheKey);
+  if (existing) return existing;
+
+  const baseUrl = getCompanionBaseUrl();
+  const data = await fetchJsonWithTimeout(
+    `${baseUrl}/api/metadata?kind=season&tmdbId=${tmdbId}&season=${seasonNumber}`,
+    5500
+  );
+
+  const map = new Map<number, SeasonEpisodeMeta>();
+  const list = Array.isArray(data?.episodes) ? (data.episodes as SeasonEpisodeMeta[]) : [];
+  for (let i = 0; i < list.length; i++) {
+    const ep = list[i];
+    if (ep && typeof ep.episode === 'number') {
+      map.set(ep.episode, ep);
+    }
+  }
+
+  if (seasonCache.size >= 60) {
+    const oldest = seasonCache.keys().next().value;
+    if (oldest) seasonCache.delete(oldest);
+  }
+  seasonCache.set(cacheKey, map);
+  return map;
 }
