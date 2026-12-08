@@ -7,9 +7,11 @@ import { PlaybackStatus, VideoPlayer, VideoPlayerHandle } from '../components/Vi
 import { Direction, useFocusable, useSpatialNavigation } from '../navigation/SpatialNavigation';
 
 export type MosaicLayout = '2x2' | '2x1';
+export type MosaicStreamMode = 'focus' | 'multi';
 
 const LS_MOSAIC_SLOTS = 'volt_mosaic_slots_v1';
 const LS_MOSAIC_LAYOUT = 'volt_mosaic_layout_v1';
+const LS_MOSAIC_STREAM_MODE = 'volt_mosaic_stream_mode_v1';
 
 export function loadSavedMosaicSlotIds(): string[] {
   try {
@@ -39,6 +41,15 @@ function loadSavedLayout(): MosaicLayout {
   }
 }
 
+function loadSavedStreamMode(): MosaicStreamMode {
+  try {
+    const val = localStorage.getItem(LS_MOSAIC_STREAM_MODE);
+    return val === 'multi' ? 'multi' : 'focus';
+  } catch {
+    return 'focus';
+  }
+}
+
 interface MosaicViewProps {
   channels: Channel[];
   epgMap: Record<string, EpgProgram[]>;
@@ -57,8 +68,11 @@ interface MosaicViewProps {
 interface MosaicTileProps {
   slotIndex: number;
   layout: MosaicLayout;
+  streamMode: MosaicStreamMode;
   channel: Channel | null;
   epgTitle: string;
+  epgNextTitle: string;
+  epgProgressPct: number;
   aspectRatio: AspectRatioMode;
   isAudioActive: boolean;
   scope: string;
@@ -72,8 +86,11 @@ interface MosaicTileProps {
 const MosaicTile: React.FC<MosaicTileProps> = React.memo(
   ({
     slotIndex,
+    streamMode,
     channel,
     epgTitle,
+    epgNextTitle,
+    epgProgressPct,
     aspectRatio,
     isAudioActive,
     scope,
@@ -84,6 +101,7 @@ const MosaicTile: React.FC<MosaicTileProps> = React.memo(
     onArrow,
   }) => {
     const [status, setStatus] = useState<PlaybackStatus>('idle');
+    const shouldMountVideo = Boolean(channel) && (streamMode === 'multi' || isAudioActive);
 
     const { focusProps } = useFocusable({
       id: `mosaic-slot-${slotIndex}`,
@@ -106,11 +124,11 @@ const MosaicTile: React.FC<MosaicTileProps> = React.memo(
         onDoubleClick={() => {
           if (channel) onWatchFullscreen(channel);
         }}
-        className={`tv-focusable-frame tv-focusable-static relative w-full h-full bg-black overflow-hidden border-2 transition-colors ${
+        className={`tv-focusable-frame tv-focusable-static relative w-full h-full bg-[#0C0C10] overflow-hidden border-2 transition-colors ${
           isAudioActive ? 'border-volt z-10' : 'border-[#232329]'
         }`}
       >
-        {channel ? (
+        {shouldMountVideo && channel ? (
           <VideoPlayer
             ref={playerRef}
             channel={channel}
@@ -120,6 +138,34 @@ const MosaicTile: React.FC<MosaicTileProps> = React.memo(
             hideMutedBadge
             onStatusChange={(st) => setStatus(st)}
           />
+        ) : channel ? (
+          /* Standby Broadcast Wall Tile (never turns black on 1-decoder TVs / 1-connection IPTV!) */
+          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#14141C] via-[#0E0E13] to-[#09090B]">
+            <div className="mb-3">
+              <ChannelLogoBadge channel={channel} size="lg" />
+            </div>
+            <div className="font-tv-mono text-[11px] text-volt/90 uppercase tracking-widest">
+              CH {String(channel.number).padStart(3, '0')} · {channel.group}
+            </div>
+            <div className="font-tv-display text-lg sm:text-xl text-paper mt-1 max-w-sm truncate">
+              {channel.name}
+            </div>
+            <div className="font-tv-mono text-xs text-muted mt-1.5 max-w-sm truncate">
+              {epgTitle}
+            </div>
+            <div className="mt-3 w-48 h-[3px] bg-[#232329] overflow-hidden">
+              <div
+                className="h-full bg-volt/70"
+                style={{ width: `${Math.round(epgProgressPct)}%` }}
+              />
+            </div>
+            <div className="font-tv-mono text-[10px] text-[#666672] mt-2 truncate max-w-xs">
+              Next: {epgNextTitle}
+            </div>
+            <div className="mt-3 px-2.5 py-1 border border-[#26262E] bg-[#111114] font-tv-mono text-[10px] text-muted uppercase tracking-wider">
+              Move focus here to watch live
+            </div>
+          </div>
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center bg-[#0C0C0F] p-4 text-center">
             <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">
@@ -139,14 +185,14 @@ const MosaicTile: React.FC<MosaicTileProps> = React.memo(
           {isAudioActive ? (
             <span className="bg-volt text-ink font-tv-mono font-bold text-[10px] uppercase tracking-wider px-2 py-0.5 flex items-center">
               <span className="w-1.5 h-1.5 bg-[#E11D48] inline-block mr-1.5 animate-hard-blink" />
-              🔊 AUDIO
+              🔊 LIVE AUDIO
             </span>
           ) : (
             <span className="bg-black/80 border border-white/10 text-muted font-tv-mono text-[10px] uppercase px-2 py-0.5">
-              🔇 MUTED
+              {streamMode === 'multi' ? '🔇 MUTED' : '○ STANDBY'}
             </span>
           )}
-          {channel && status !== 'playing' && status !== 'idle' && (
+          {shouldMountVideo && channel && status !== 'playing' && status !== 'idle' && (
             <span className="bg-black/80 border border-white/10 text-muted font-tv-mono text-[10px] uppercase px-2 py-0.5">
               {status}
             </span>
@@ -180,8 +226,8 @@ const MosaicTile: React.FC<MosaicTileProps> = React.memo(
           )}
         </div>
 
-        {/* Bottom Editorial Channel Strip */}
-        {channel && (
+        {/* Bottom Editorial Channel Strip (shown over active video) */}
+        {channel && shouldMountVideo && (
           <div
             className={`absolute inset-x-0 bottom-0 z-20 px-3 py-2 bg-gradient-to-t from-black/95 via-black/75 to-transparent flex items-center justify-between pointer-events-none ${
               isAudioActive ? 'opacity-100' : 'opacity-80'
@@ -230,6 +276,7 @@ export const MosaicView: React.FC<MosaicViewProps> = ({
 }) => {
   const { setFocus } = useSpatialNavigation();
   const [layout, setLayout] = useState<MosaicLayout>(() => loadSavedLayout());
+  const [streamMode, setStreamMode] = useState<MosaicStreamMode>(() => loadSavedStreamMode());
   const [focusedSlot, setFocusedSlot] = useState<number>(0);
   const [pickerGroup, setPickerGroup] = useState<string>('ALL');
   const [pickerQuery, setPickerQuery] = useState<string>('');
@@ -322,6 +369,16 @@ export const MosaicView: React.FC<MosaicViewProps> = ({
     setLayout(next);
     try {
       localStorage.setItem(LS_MOSAIC_LAYOUT, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleStreamMode = () => {
+    const next: MosaicStreamMode = streamMode === 'focus' ? 'multi' : 'focus';
+    setStreamMode(next);
+    try {
+      localStorage.setItem(LS_MOSAIC_STREAM_MODE, next);
     } catch {
       // ignore
     }
@@ -435,6 +492,15 @@ export const MosaicView: React.FC<MosaicViewProps> = ({
             2×1 Dual
           </BrutalButton>
           <BrutalButton
+            focusId="mosaic-btn-mode"
+            scope={scope}
+            variant={streamMode === 'multi' ? 'coral' : 'dark'}
+            onPress={handleToggleStreamMode}
+            className="px-3 py-1 text-xs"
+          >
+            {streamMode === 'focus' ? '1-Conn Focus Mode' : 'Multi-Stream (2+ Conn)'}
+          </BrutalButton>
+          <BrutalButton
             focusId="mosaic-btn-swap"
             scope={scope}
             variant="default"
@@ -480,8 +546,11 @@ export const MosaicView: React.FC<MosaicViewProps> = ({
               key={`slot-${idx}`}
               slotIndex={idx}
               layout={layout}
+              streamMode={streamMode}
               channel={ch}
               epgTitle={epg ? epg.current.title : 'Live Broadcast'}
+              epgNextTitle={epg ? epg.next.title : 'Scheduled Program'}
+              epgProgressPct={epg ? epg.progressPct : 0}
               aspectRatio={aspectRatio}
               isAudioActive={focusedSlot === idx}
               scope={scope}
