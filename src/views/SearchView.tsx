@@ -17,6 +17,7 @@ interface SearchViewProps {
   quickTopics: string[];
   onTuneChannel: (channel: Channel, goFullscreen: boolean) => void;
   onOpenSeriesShow: (show: SeriesShow) => void;
+  onCastToTv?: (channel: Channel) => void;
   scope?: string;
 }
 
@@ -63,6 +64,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   quickTopics,
   onTuneChannel,
   onOpenSeriesShow,
+  onCastToTv,
   scope = 'root',
 }) => {
   const { setFocus } = useSpatialNavigation();
@@ -445,6 +447,19 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center space-x-2 shrink-0">
+                    {onCastToTv && (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCastToTv(ch);
+                        }}
+                        className="font-tv-mono text-[10px] uppercase border border-volt/60 text-volt hover:bg-volt hover:text-ink px-2 py-0.5 cursor-pointer"
+                      >
+                        📺 TV
+                      </span>
+                    )}
                     {favoritesSet.has(ch.id) && (
                       <span className="font-tv-mono text-xs text-volt focus-ink">★</span>
                     )}

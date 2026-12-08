@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AppView, Channel, PlayerTrack, PlaylistMeta } from '../types/iptv';
+import { AppView, Channel, PlayerTrack, PlaylistMeta, SubtitleStyle } from '../types/iptv';
 import { BrutalButton, formatFullClock } from './BrutalUI';
 
 /**
@@ -57,6 +57,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
   isLoading = false,
 }) => {
   const navItems: Array<{ view: AppView; label: string; count?: number }> = [
+    { view: 'home', label: 'Home' },
     { view: 'live', label: 'Live TV', count: liveCount > 0 ? liveCount : undefined },
     { view: 'movies', label: 'Movies', count: movieCount > 0 ? movieCount : undefined },
     { view: 'series', label: 'Series', count: seriesShowCount > 0 ? seriesShowCount : undefined },
@@ -154,11 +155,11 @@ export const RemoteLegendBar: React.FC<RemoteLegendBarProps> = React.memo(({
   onSelectView,
 }) => {
   const mobileTabs: Array<{ view: AppView; label: string }> = [
+    { view: 'home', label: 'Home' },
     { view: 'live', label: 'Live' },
     { view: 'movies', label: 'Movies' },
     { view: 'series', label: 'Series' },
     { view: 'search', label: 'Search' },
-    { view: 'onboarding', label: 'Lists' },
   ];
 
   return (
@@ -270,8 +271,10 @@ interface AudioSubtitleModalProps {
   isOpen: boolean;
   audioTracks: PlayerTrack[];
   subtitleTracks: PlayerTrack[];
+  subtitleStyle?: SubtitleStyle;
   onSelectAudio: (id: number) => void;
   onSelectSubtitle: (id: number) => void;
+  onChangeSubtitleStyle?: (style: SubtitleStyle) => void;
   onClose: () => void;
 }
 
@@ -279,24 +282,28 @@ export const AudioSubtitleModal: React.FC<AudioSubtitleModalProps> = ({
   isOpen,
   audioTracks,
   subtitleTracks,
+  subtitleStyle = { size: 'md', bgOpacity: 'half', color: 'white' },
   onSelectAudio,
   onSelectSubtitle,
+  onChangeSubtitleStyle,
   onClose,
 }) => {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-8">
-      <div className="w-full max-w-2xl bg-[#111114] border border-[#2C2C35]">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6 sm:p-8">
+      <div className="w-full max-w-2xl bg-[#111114] border border-[#2C2C35] max-h-[90vh] overflow-y-auto">
         <div className="px-7 py-5 border-b border-[#232329] flex items-center justify-between">
           <div>
-            <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">Playback</div>
+            <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">
+              Playback · Preferences Saved Automatically
+            </div>
             <h2 className="font-tv-display text-2xl text-paper mt-0.5">Audio &amp; Subtitles</h2>
           </div>
           <span className="font-tv-mono text-xs text-muted">BACK to close</span>
         </div>
 
-        <div className="p-7 grid grid-cols-2 gap-6">
+        <div className="p-7 grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div>
             <div className="font-tv-mono text-xs text-muted uppercase tracking-wider mb-3">
               Audio ({audioTracks.length})
@@ -344,6 +351,80 @@ export const AudioSubtitleModal: React.FC<AudioSubtitleModalProps> = ({
           </div>
         </div>
 
+        {onChangeSubtitleStyle && (
+          <div className="px-7 pb-6 pt-4 border-t border-[#1D1D23] space-y-3">
+            <div className="font-tv-mono text-xs text-muted uppercase tracking-wider">
+              Subtitle Appearance
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <div className="font-tv-mono text-[10px] text-[#666672] uppercase mb-1.5">Size</div>
+                <div className="flex items-center space-x-1.5">
+                  {(['sm', 'md', 'lg'] as const).map((sz) => (
+                    <BrutalButton
+                      key={`sub-sz-${sz}`}
+                      focusId={`modal-sub-sz-${sz}`}
+                      scope="audio-modal"
+                      variant={subtitleStyle.size === sz ? 'volt' : 'dark'}
+                      onPress={() => onChangeSubtitleStyle({ ...subtitleStyle, size: sz })}
+                      className="flex-1 py-1.5 text-xs justify-center uppercase"
+                    >
+                      {sz}
+                    </BrutalButton>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="font-tv-mono text-[10px] text-[#666672] uppercase mb-1.5">Background</div>
+                <div className="flex items-center space-x-1.5">
+                  {(
+                    [
+                      { id: 'none', label: 'Off' },
+                      { id: 'half', label: '50%' },
+                      { id: 'solid', label: 'Solid' },
+                    ] as const
+                  ).map((bg) => (
+                    <BrutalButton
+                      key={`sub-bg-${bg.id}`}
+                      focusId={`modal-sub-bg-${bg.id}`}
+                      scope="audio-modal"
+                      variant={subtitleStyle.bgOpacity === bg.id ? 'volt' : 'dark'}
+                      onPress={() => onChangeSubtitleStyle({ ...subtitleStyle, bgOpacity: bg.id })}
+                      className="flex-1 py-1.5 text-xs justify-center"
+                    >
+                      {bg.label}
+                    </BrutalButton>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="font-tv-mono text-[10px] text-[#666672] uppercase mb-1.5">Color</div>
+                <div className="flex items-center space-x-1.5">
+                  {(
+                    [
+                      { id: 'white', label: 'White' },
+                      { id: 'yellow', label: 'Yellow' },
+                    ] as const
+                  ).map((col) => (
+                    <BrutalButton
+                      key={`sub-col-${col.id}`}
+                      focusId={`modal-sub-col-${col.id}`}
+                      scope="audio-modal"
+                      variant={subtitleStyle.color === col.id ? 'volt' : 'dark'}
+                      onPress={() => onChangeSubtitleStyle({ ...subtitleStyle, color: col.id })}
+                      className="flex-1 py-1.5 text-xs justify-center"
+                    >
+                      {col.label}
+                    </BrutalButton>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="px-7 py-4 border-t border-[#232329] flex justify-end">
           <BrutalButton
             focusId="modal-audio-close"
@@ -354,6 +435,123 @@ export const AudioSubtitleModal: React.FC<AudioSubtitleModalProps> = ({
           >
             Done
           </BrutalButton>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface PinModalProps {
+  isOpen: boolean;
+  mode: 'verify' | 'setup';
+  title: string;
+  subtitle?: string;
+  errorMsg?: string | null;
+  onSubmitPin: (pin: string) => void;
+  onCancel: () => void;
+}
+
+export const PinModal: React.FC<PinModalProps> = ({
+  isOpen,
+  mode,
+  title,
+  subtitle,
+  errorMsg,
+  onSubmitPin,
+  onCancel,
+}) => {
+  const [digits, setDigits] = useState('');
+
+  useEffect(() => {
+    if (isOpen) setDigits('');
+  }, [isOpen, mode]);
+
+  if (!isOpen) return null;
+
+  const pushDigit = (d: string) => {
+    const next = (digits + d).slice(0, 4);
+    setDigits(next);
+    if (next.length === 4) {
+      window.setTimeout(() => {
+        onSubmitPin(next);
+        setDigits('');
+      }, 120);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-6">
+      <div className="w-full max-w-sm bg-[#111114] border border-[#2C2C35]">
+        <div className="h-[2px] bg-volt" />
+        <div className="p-6">
+          <div className="font-tv-mono text-[11px] text-volt uppercase tracking-widest">
+            Parental Control
+          </div>
+          <h2 className="font-tv-display text-2xl text-paper mt-1">{title}</h2>
+          {subtitle && <p className="text-xs text-muted mt-1">{subtitle}</p>}
+
+          {/* 4-Digit Visual Indicator */}
+          <div className="mt-5 flex items-center justify-center space-x-3">
+            {[0, 1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className={`w-12 h-12 border flex items-center justify-center font-tv-mono text-2xl ${
+                  digits.length > idx
+                    ? 'border-volt bg-[#18181F] text-volt'
+                    : 'border-[#2C2C35] bg-[#09090B] text-[#3F3F4A]'
+                }`}
+              >
+                {digits.length > idx ? '●' : '·'}
+              </div>
+            ))}
+          </div>
+
+          {errorMsg && (
+            <div className="mt-3 text-center font-tv-mono text-xs text-[#FB7185]">{errorMsg}</div>
+          )}
+
+          {/* 10-Foot Remote Friendly Number Pad */}
+          <div className="mt-5 grid grid-cols-3 gap-2">
+            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+              <BrutalButton
+                key={`pin-${d}`}
+                focusId={`pin-key-${d}`}
+                scope="pin-modal"
+                variant="dark"
+                onPress={() => pushDigit(d)}
+                className="py-3 text-base justify-center font-tv-mono"
+              >
+                {d}
+              </BrutalButton>
+            ))}
+            <BrutalButton
+              focusId="pin-key-cancel"
+              scope="pin-modal"
+              variant="default"
+              onPress={onCancel}
+              className="py-3 text-xs justify-center font-tv-mono"
+            >
+              Cancel
+            </BrutalButton>
+            <BrutalButton
+              focusId="pin-key-0"
+              scope="pin-modal"
+              variant="dark"
+              onPress={() => pushDigit('0')}
+              className="py-3 text-base justify-center font-tv-mono"
+            >
+              0
+            </BrutalButton>
+            <BrutalButton
+              focusId="pin-key-del"
+              scope="pin-modal"
+              variant="coral"
+              onPress={() => setDigits((s) => s.slice(0, -1))}
+              className="py-3 text-xs justify-center font-tv-mono"
+            >
+              Del
+            </BrutalButton>
+          </div>
         </div>
       </div>
     </div>

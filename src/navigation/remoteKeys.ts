@@ -33,6 +33,8 @@ export const TV_KEYS = {
   REWIND: 412,
   FAST_FORWARD: 417,
   INFO: 457,
+  PREV_CHANNEL: 463,
+  PREV_CHANNEL_ALT: 1019,
 } as const;
 
 export type RemoteAction =
@@ -53,6 +55,7 @@ export type RemoteAction =
   | 'STOP'
   | 'REWIND'
   | 'FAST_FORWARD'
+  | 'PREV_CHANNEL'
   | 'DIGIT';
 
 export interface ParsedRemoteEvent {
@@ -129,6 +132,13 @@ export function parseRemoteKeyEvent(e: KeyboardEvent): ParsedRemoteEvent | null 
   }
   if (code === TV_KEYS.FAST_FORWARD) {
     return { action: 'FAST_FORWARD' };
+  }
+  if (
+    code === TV_KEYS.PREV_CHANNEL ||
+    code === TV_KEYS.PREV_CHANNEL_ALT ||
+    (!editing && !e.metaKey && !e.ctrlKey && (key === 'l' || key === 'L'))
+  ) {
+    return { action: 'PREV_CHANNEL' };
   }
 
   // Numeric Zapping (0-9) when not typing inside an input

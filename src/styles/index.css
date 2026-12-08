@@ -194,3 +194,31 @@ textarea {
 .animate-hard-blink {
   animation: hard-blink 1.6s steps(1, end) infinite;
 }
+
+/* Live Subtitle Styling (controlled from Audio & Subtitles modal) */
+:root {
+  --sub-font-size: 1.35rem;
+  --sub-bg: rgba(9, 9, 11, 0.72);
+  --sub-color: #F4F4F0;
+}
+
+video::cue {
+  font-family: var(--font-sans);
+  font-size: var(--sub-font-size);
+  background-color: var(--sub-bg);
+  color: var(--sub-color);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+  line-height: 1.35;
+}
+
+/* OLED Burn-In Guard Screensaver slow pixel drift */
+@keyframes oled-drift {
+  0% { transform: translate3d(12vw, 18vh, 0); }
+  25% { transform: translate3d(54vw, 22vh, 0); }
+  50% { transform: translate3d(48vw, 62vh, 0); }
+  75% { transform: translate3d(16vw, 58vh, 0); }
+  100% { transform: translate3d(12vw, 18vh, 0); }
+}
+.animate-oled-drift {
+  animation: oled-drift 48s linear infinite;
+}

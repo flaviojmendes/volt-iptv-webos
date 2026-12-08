@@ -4,11 +4,14 @@ import {
   AppView,
   AspectRatioMode,
   Channel,
+  ChannelVariant,
   EpgProgram,
   PlayerTrack,
   PlaylistMeta,
+  RemoteCastCommand,
   SeriesShow,
   StreamTelemetry,
+  SubtitleStyle,
   WatchProgressEntry,
   XtreamCredentials,
 } from './types/iptv';
@@ -27,10 +30,15 @@ import {
   pushWatchHistory,
   saveFavorites,
   savePlaylistBundle,
+  savePlaylistEpg,
   saveSettings,
+  saveWatchProgressList,
   upsertWatchProgress,
 } from './storage/db';
 import { generateEpgForChannels } from './utils/epg';
+import { deduplicateLiveChannels } from './utils/liveDedupe';
+import { buildXtreamXmltvUrl, fetchXmltvEpg } from './services/xmltv';
+import { fetchTrendingTitles, TrendingCatalogData } from './services/metadata';
 import {
   fetchM3UPlaylist,
   fetchXtreamPlaylist,
@@ -61,16 +69,20 @@ import {
   BrutalToast,
   ExitConfirmModal,
   NumericZapHud,
+  PinModal,
   RemoteLegendBar,
   TopNavBar,
 } from './components/Overlays';
+import { MiniPlayer } from './components/MiniPlayer';
+import { PersonCreditsModal, TrailerModal } from './components/TmdbDiscoveryModals';
 import { VideoPlayerHandle } from './components/VideoPlayer';
+import { HomeView } from './views/HomeView';
 import { OnboardingView } from './views/OnboardingView';
 import { WelcomeOnboarding } from './views/WelcomeOnboarding';
 import { LiveTVView } from './views/LiveTVView';
 import { MoviesView } from './views/MoviesView';
 import { SeriesView } from './views/SeriesView';
-import { FullscreenPlayerView } from './views/FullscreenPlayerView';
+import { FullscreenPlayerView, NextEpisodeInfo } from './views/FullscreenPlayerView';
 import { EpgGuideView } from './views/EpgGuideView';
 import { SearchView } from './views/SearchView';
 
@@ -100,6 +112,9 @@ interface AppShellProps {
   activePlaylist: PlaylistMeta | null;
   channels: Channel[];
   liveChannels: Channel[];
+  displayLiveChannels: Channel[];
+  liveDuplicateCount: number;
+  variantsByChannelId: Map<string, ChannelVariant[]>;
   movieChannels: Channel[];
   selectedMovie: Channel | null;
   seriesShowCount: number;
@@ -110,11 +125,21 @@ interface AppShellProps {
   searchIndex: SearchIndexEntry[];
   quickSearchTopics: string[];
   epgMap: Record<string, EpgProgram[]>;
+  epgLoading: boolean;
+  trendingData: TrendingCatalogData | null;
   activeChannel: Channel | null;
+  miniPlayerChannel: Channel | null;
+  hasPreviousChannel: boolean;
+  nextEpisodeInfo: NextEpisodeInfo | null;
   activeResumeSec: number;
   favoritesSet: Set<string>;
   recentChannelIds: string[];
   watchProgress: WatchProgressEntry[];
+  unlockedGroups: Set<string>;
+  pinModal: { open: boolean; mode: 'verify' | 'setup'; title: string; subtitle?: string; error?: string | null };
+  trailerModal: { open: boolean; title: string; key: string | null };
+  personModalName: string | null;
+  pairedTvCode: string | null;
   settings: AppSettings;
   nowMs: number;
   loadingPlaylist: boolean;
@@ -147,7 +172,27 @@ interface AppShellProps {
   onCloseAudioModal: () => void;
   onSelectAudioTrack: (id: number) => void;
   onSelectSubtitleTrack: (id: number) => void;
+  onChangeSubtitleStyle: (style: SubtitleStyle) => void;
   onMinimizeFullscreen: () => void;
+  onMinimizeToMiniPlayer: () => void;
+  onCloseMiniPlayer: () => void;
+  onExpandMiniPlayer: () => void;
+  onPreviousChannel: () => void;
+  onAutoFallbackNeeded: (failedChannel: Channel) => boolean;
+  onSleepTriggered: () => void;
+  onLoadXmltvEpg: (url: string) => Promise<void>;
+  onToggleDedupeLive: () => void;
+  onHideGroup: (groupId: string, label: string) => void;
+  onUnhideAllGroups: () => void;
+  onToggleParentalPin: () => void;
+  onRequestUnlockGroup: (groupId: string, label: string, onUnlocked: () => void) => void;
+  onSubmitPin: (pin: string) => void;
+  onCancelPin: () => void;
+  onOpenTrailer: (title: string, youtubeKey: string) => void;
+  onCloseTrailer: () => void;
+  onSelectPerson: (name: string) => void;
+  onClosePerson: () => void;
+  onCastToTv?: (channel: Channel) => void;
   onChannelStep: (delta: 1 | -1) => void;
   onColorKey: (color: 'RED' | 'GREEN' | 'YELLOW' | 'BLUE') => void;
   onCancelExit: () => void;
@@ -170,6 +215,24 @@ const AppShell: React.FC<AppShellProps> = (props) => {
       window.setTimeout(() => setFocus('exit-cancel', { scroll: false }), 40);
     }
   }, [props.exitModalOpen, setFocus]);
+
+  useEffect(() => {
+    if (props.pinModal.open) {
+      window.setTimeout(() => setFocus('pin-key-5', { scroll: false }), 40);
+    }
+  }, [props.pinModal.open, setFocus]);
+
+  useEffect(() => {
+    if (props.trailerModal.open) {
+      window.setTimeout(() => setFocus('trailer-modal-close', { scroll: false }), 40);
+    }
+  }, [props.trailerModal.open, setFocus]);
+
+  useEffect(() => {
+    if (props.personModalName) {
+      window.setTimeout(() => setFocus('person-modal-close', { scroll: false }), 40);
+    }
+  }, [props.personModalName, setFocus]);
 
   useEffect(() => {
     if (props.activeView === 'onboarding' && !props.isFullscreen) {
@@ -219,6 +282,25 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           />
 
           <main className="flex-1 min-h-0 overflow-hidden relative">
+            {props.activeView === 'home' && (
+              <HomeView
+                liveChannels={props.displayLiveChannels}
+                movies={props.movieChannels}
+                seriesShows={props.seriesShows}
+                epgMap={props.epgMap}
+                nowMs={props.nowMs}
+                favoritesSet={props.favoritesSet}
+                recentChannelIds={props.recentChannelIds}
+                watchProgress={props.watchProgress}
+                trendingData={props.trendingData}
+                onTuneChannel={props.onTuneChannel}
+                onOpenMovie={props.onOpenMovieFromSearch}
+                onOpenSeriesShow={props.onOpenSeriesShowFromSearch}
+                onNavigateView={(v) => props.onSelectView(v)}
+                scope="root"
+              />
+            )}
+
             {props.activeView === 'onboarding' && (
               <OnboardingView
                 playlists={props.playlists}
@@ -232,12 +314,23 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 onSelectPlaylist={props.onSelectPlaylist}
                 onDeletePlaylist={props.onDeletePlaylist}
                 onOpenSetupGuide={props.onOpenWizard}
+                epgXmlUrl={props.settings.epgXmlUrl}
+                epgLoading={props.epgLoading}
+                onLoadXmltvEpg={props.onLoadXmltvEpg}
+                parentalPinSet={Boolean(props.settings.parentalPin)}
+                onToggleParentalPin={props.onToggleParentalPin}
+                dedupeLiveChannels={props.settings.dedupeLiveChannels !== false}
+                onToggleDedupeLive={props.onToggleDedupeLive}
+                hiddenGroups={props.settings.hiddenGroups || []}
+                onUnhideAllGroups={props.onUnhideAllGroups}
               />
             )}
 
             {props.activeView === 'live' && (
               <LiveTVView
-                channels={props.liveChannels.length > 0 ? props.liveChannels : props.channels}
+                channels={
+                  props.displayLiveChannels.length > 0 ? props.displayLiveChannels : props.channels
+                }
                 epgMap={props.epgMap}
                 nowMs={props.nowMs}
                 favoritesSet={props.favoritesSet}
@@ -246,6 +339,18 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 aspectRatio={props.settings.aspectRatio}
                 isLoading={props.bootLoading || props.loadingPlaylist}
                 loadingMessage={props.hydratingMsg}
+                dedupeEnabled={props.settings.dedupeLiveChannels !== false}
+                duplicateCount={props.liveDuplicateCount}
+                variantsByChannelId={props.variantsByChannelId}
+                hiddenGroups={props.settings.hiddenGroups || []}
+                lockedGroups={props.settings.lockedGroups || ['adult']}
+                parentalPinSet={Boolean(props.settings.parentalPin)}
+                unlockedGroups={props.unlockedGroups}
+                onToggleDedupe={props.onToggleDedupeLive}
+                onHideGroup={props.onHideGroup}
+                onRequestUnlockGroup={props.onRequestUnlockGroup}
+                onAutoFallbackNeeded={props.onAutoFallbackNeeded}
+                onCastToTv={props.onCastToTv}
                 onTuneChannel={(ch, goFs) => {
                   if (ch.kind === 'movie') {
                     props.onOpenMovieFromSearch(ch);
@@ -268,10 +373,14 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 favoritesSet={props.favoritesSet}
                 recentChannelIds={props.recentChannelIds}
                 watchProgress={props.watchProgress}
+                trendingData={props.trendingData}
                 onSelectMovie={props.onSelectMovie}
                 onPlayMovie={(m) => props.onTuneChannel(m, true)}
                 onStartOverMovie={props.onStartOverChannel}
                 onToggleFavorite={(m) => props.onToggleFavorite(m)}
+                onSelectPerson={props.onSelectPerson}
+                onOpenTrailer={props.onOpenTrailer}
+                onCastToTv={props.onCastToTv}
                 scope="root"
               />
             )}
@@ -284,17 +393,23 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 selectedShow={props.selectedSeriesShow}
                 favoritesSet={props.favoritesSet}
                 watchProgress={props.watchProgress}
+                trendingData={props.trendingData}
                 onSelectShow={props.onSelectSeriesShow}
                 onPlayEpisode={(ep) => props.onTuneChannel(ep, true)}
                 onStartOverEpisode={props.onStartOverChannel}
                 onToggleFavorite={(ch) => props.onToggleFavorite(ch)}
+                onSelectPerson={props.onSelectPerson}
+                onOpenTrailer={props.onOpenTrailer}
+                onCastToTv={props.onCastToTv}
                 scope="root"
               />
             )}
 
             {props.activeView === 'epg' && (
               <EpgGuideView
-                channels={props.liveChannels.length > 0 ? props.liveChannels : props.channels}
+                channels={
+                  props.displayLiveChannels.length > 0 ? props.displayLiveChannels : props.channels
+                }
                 epgMap={props.epgMap}
                 nowMs={props.nowMs}
                 activeChannelId={props.activeChannel?.id || null}
@@ -324,7 +439,18 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                   }
                 }}
                 onOpenSeriesShow={props.onOpenSeriesShowFromSearch}
+                onCastToTv={props.onCastToTv}
                 scope="root"
+              />
+            )}
+
+            {/* Floating Live TV Mini-Player while browsing non-Live tabs */}
+            {props.miniPlayerChannel && props.activeView !== 'live' && (
+              <MiniPlayer
+                channel={props.miniPlayerChannel}
+                aspectRatio={props.settings.aspectRatio}
+                onExpand={props.onExpandMiniPlayer}
+                onClose={props.onCloseMiniPlayer}
               />
             )}
           </main>
@@ -350,6 +476,16 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           osdVisible={props.osdVisible}
           playerRef={props.fullscreenPlayerRef}
           initialPositionSec={props.activeResumeSec}
+          preferredAudioLang={props.settings.preferredAudioLang}
+          preferredSubtitleLang={props.settings.preferredSubtitleLang}
+          variants={props.variantsByChannelId.get(props.activeChannel.id) || []}
+          hasPreviousChannel={props.hasPreviousChannel}
+          nextEpisode={props.nextEpisodeInfo}
+          onSwitchVariant={(nextCh) => props.onTuneChannel(nextCh, true)}
+          onAutoFallbackNeeded={props.onAutoFallbackNeeded}
+          onPreviousChannel={props.onPreviousChannel}
+          onPlayNextEpisode={(nextEpCh) => props.onTuneChannel(nextEpCh, true)}
+          onMinimizeToMiniPlayer={props.onMinimizeToMiniPlayer}
           onProgressSave={props.onSaveWatchProgress}
           onResumed={props.onResumedPlayback}
           onToggleFavorite={() => props.onToggleFavorite(props.activeChannel)}
@@ -363,6 +499,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           onChannelStep={props.onChannelStep}
           onTelemetryChange={props.onTelemetryChange}
           onTracksChange={props.onTracksChange}
+          onSleepTriggered={props.onSleepTriggered}
           scope="fullscreen"
         />
       )}
@@ -373,9 +510,37 @@ const AppShell: React.FC<AppShellProps> = (props) => {
         isOpen={props.audioModalOpen}
         audioTracks={props.audioTracks}
         subtitleTracks={props.subtitleTracks}
+        subtitleStyle={props.settings.subtitleStyle}
         onSelectAudio={props.onSelectAudioTrack}
         onSelectSubtitle={props.onSelectSubtitleTrack}
+        onChangeSubtitleStyle={props.onChangeSubtitleStyle}
         onClose={props.onCloseAudioModal}
+      />
+
+      <PinModal
+        isOpen={props.pinModal.open}
+        mode={props.pinModal.mode}
+        title={props.pinModal.title}
+        subtitle={props.pinModal.subtitle}
+        errorMsg={props.pinModal.error}
+        onSubmitPin={props.onSubmitPin}
+        onCancel={props.onCancelPin}
+      />
+
+      <TrailerModal
+        isOpen={props.trailerModal.open}
+        title={props.trailerModal.title}
+        youtubeKey={props.trailerModal.key}
+        onClose={props.onCloseTrailer}
+      />
+
+      <PersonCreditsModal
+        personName={props.personModalName}
+        movies={props.movieChannels}
+        seriesShows={props.seriesShows}
+        onSelectMovie={props.onOpenMovieFromSearch}
+        onSelectSeries={props.onOpenSeriesShowFromSearch}
+        onClose={props.onClosePerson}
       />
 
       <ExitConfirmModal
@@ -423,17 +588,71 @@ export const App: React.FC = () => {
   const [hydrating, setHydrating] = useState<boolean>(true);
   const [bootLoading, setBootLoading] = useState<boolean>(true);
   const [hydratingMsg, setHydratingMsg] = useState<string>('Loading your channels…');
-  const [activeView, setActiveView] = useState<AppView>(() =>
-    settings.activePlaylistId ? 'live' : 'onboarding'
-  );
+  const [activeView, setActiveView] = useState<AppView>(() => {
+    if (typeof window !== 'undefined') {
+      const qView = new URLSearchParams(window.location.search).get('view');
+      if (qView === 'search' || qView === 'home' || qView === 'movies' || qView === 'series') {
+        return qView;
+      }
+    }
+    return settings.activePlaylistId ? 'live' : 'onboarding';
+  });
   const [selectedMovie, setSelectedMovie] = useState<Channel | null>(null);
   const [selectedSeriesShow, setSelectedSeriesShow] = useState<SeriesShow | null>(null);
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
+  const [miniPlayerChannel, setMiniPlayerChannel] = useState<Channel | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [osdVisible, setOsdVisible] = useState<boolean>(true);
   const [audioModalOpen, setAudioModalOpen] = useState<boolean>(false);
   const [exitModalOpen, setExitModalOpen] = useState<boolean>(false);
   const [showWizard, setShowWizard] = useState<boolean>(false);
+
+  const [epgLoading, setEpgLoading] = useState<boolean>(false);
+  const [trendingData, setTrendingData] = useState<TrendingCatalogData | null>(null);
+  const [unlockedGroups, setUnlockedGroups] = useState<Set<string>>(() => new Set());
+  const [pinModal, setPinModal] = useState<{
+    open: boolean;
+    mode: 'verify' | 'setup';
+    title: string;
+    subtitle?: string;
+    error?: string | null;
+    targetGroupId?: string;
+    onSuccess?: () => void;
+  }>({ open: false, mode: 'verify', title: 'Enter PIN' });
+  const [trailerModal, setTrailerModal] = useState<{
+    open: boolean;
+    title: string;
+    key: string | null;
+  }>({ open: false, title: '', key: null });
+  const [personModalName, setPersonModalName] = useState<string | null>(null);
+
+  const [previousLiveChannel, setPreviousLiveChannel] = useState<Channel | null>(null);
+  const failedVariantsRef = useRef<Set<string>>(new Set());
+  const handledCmdIdsRef = useRef<Set<string>>(new Set());
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const cloudSyncHydratedRef = useRef<boolean>(false);
+
+  const isWebWatchMode =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/watch');
+  const pairedTvCode = useMemo(() => {
+    if (!isWebWatchMode) return null;
+    try {
+      const fromQ = new URLSearchParams(window.location.search)
+        .get('code')
+        ?.trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]/g, '');
+      if (fromQ && fromQ.length >= 4) return fromQ;
+      const savedRaw = localStorage.getItem('volt_portal_saved_tvs_v1');
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (Array.isArray(parsed) && parsed[0]?.code) return String(parsed[0].code);
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }, [isWebWatchMode]);
 
   const [loadingPlaylist, setLoadingPlaylist] = useState<boolean>(false);
   const [playlistError, setPlaylistError] = useState<string | null>(null);
@@ -476,6 +695,17 @@ export const App: React.FC = () => {
     };
   }, [channels]);
 
+  // Smart Live TV Channel Deduplication + Variant Quality Map (fast O(N), ~10ms for 10K live channels)
+  const { displayLiveChannels, variantsByChannelId, liveDuplicateCount } = useMemo(() => {
+    const res = deduplicateLiveChannels(liveChannels);
+    return {
+      displayLiveChannels:
+        settings.dedupeLiveChannels === false ? liveChannels : res.channels,
+      variantsByChannelId: res.variantsByChannelId,
+      liveDuplicateCount: res.duplicateCount,
+    };
+  }, [liveChannels, settings.dedupeLiveChannels]);
+
   // Non-blocking chunked Series catalog builder with per-playlist cache (0ms on repeat visits, zero UI freeze!)
   const seriesCacheRef = useRef<{
     source: Channel[];
@@ -488,7 +718,12 @@ export const App: React.FC = () => {
     loading: boolean;
   }>({ shows: [], groups: [], loading: false });
 
-  const needsSeriesCatalog = activeView === 'series' || activeView === 'search';
+  const needsSeriesCatalog =
+    activeView === 'series' ||
+    activeView === 'search' ||
+    activeView === 'home' ||
+    Boolean(personModalName) ||
+    (isFullscreen && activeChannel?.kind === 'series');
 
   useEffect(() => {
     if (!needsSeriesCatalog) return;
@@ -945,6 +1180,29 @@ export const App: React.FC = () => {
         };
         localStorage.setItem('volt_parser_ver', 'v5');
         await activatePlaylistData(meta, list, epg);
+        // Auto-derive XMLTV EPG URL if this M3U URL is an Xtream/XUI get.php endpoint
+        try {
+          const parsedUrl = new URL(url.trim());
+          const u = parsedUrl.searchParams.get('username');
+          const p = parsedUrl.searchParams.get('password');
+          if (u && p && /get\.php/i.test(parsedUrl.pathname)) {
+            const autoXmlUrl = buildXtreamXmltvUrl(parsedUrl.origin, u, p);
+            fetchXmltvEpg(autoXmlUrl, liveOnly)
+              .then(({ epgMap: realEpg, matchedChannels }) => {
+                if (matchedChannels > 0) {
+                  setEpgMap((prev) => {
+                    const merged = { ...prev, ...realEpg };
+                    savePlaylistEpg(meta.id, merged).catch(() => {});
+                    return merged;
+                  });
+                  setSettings((prev) => ({ ...prev, epgXmlUrl: autoXmlUrl }));
+                }
+              })
+              .catch(() => {});
+          }
+        } catch {
+          // ignore invalid URL
+        }
         return true;
       } catch (err: any) {
         setPlaylistError(err?.message || 'Failed to fetch M3U URL');
@@ -1039,6 +1297,20 @@ export const App: React.FC = () => {
         };
         localStorage.setItem('volt_parser_ver', 'v5');
         await activatePlaylistData(meta, list, epg);
+        // Non-blocking auto-fetch of real Xtream XMLTV EPG in background
+        const xtXmlUrl = buildXtreamXmltvUrl(creds.serverUrl, creds.username, creds.password);
+        fetchXmltvEpg(xtXmlUrl, liveOnly)
+          .then(({ epgMap: realEpg, matchedChannels }) => {
+            if (matchedChannels > 0) {
+              setEpgMap((prev) => {
+                const merged = { ...prev, ...realEpg };
+                savePlaylistEpg(meta.id, merged).catch(() => {});
+                return merged;
+              });
+              setSettings((prev) => ({ ...prev, epgXmlUrl: xtXmlUrl }));
+            }
+          })
+          .catch(() => {});
         return true;
       } catch (err: any) {
         setPlaylistError(err?.message || 'Xtream login failed');
@@ -1088,9 +1360,109 @@ export const App: React.FC = () => {
     [settings.activePlaylistId, showToast]
   );
 
+  // Apply live Subtitle Appearance CSS variables whenever user changes styling
+  useEffect(() => {
+    const style = settings.subtitleStyle || { size: 'md', bgOpacity: 'half', color: 'white' };
+    const root = document.documentElement.style;
+    root.setProperty(
+      '--sub-font-size',
+      style.size === 'sm' ? '1.05rem' : style.size === 'lg' ? '1.75rem' : '1.35rem'
+    );
+    root.setProperty(
+      '--sub-bg',
+      style.bgOpacity === 'none'
+        ? 'transparent'
+        : style.bgOpacity === 'solid'
+        ? 'rgba(0, 0, 0, 0.94)'
+        : 'rgba(9, 9, 11, 0.72)'
+    );
+    root.setProperty('--sub-color', style.color === 'yellow' ? '#FDE047' : '#F4F4F0');
+  }, [settings.subtitleStyle]);
+
+  // Background fetch TMDB Weekly Trending & Top Rated titles once playlist loads
+  useEffect(() => {
+    if (channels.length === 0 || trendingData) return;
+    let cancelled = false;
+    fetchTrendingTitles()
+      .then((res) => {
+        if (!cancelled && res) setTrendingData(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [channels.length, trendingData]);
+
+  // Compute Next Episode info for Netflix-style Binge Mode Auto-Play in Fullscreen
+  const nextEpisodeInfo = useMemo<NextEpisodeInfo | null>(() => {
+    if (!isFullscreen || !activeChannel || activeChannel.kind !== 'series') return null;
+    const show =
+      selectedSeriesShow ||
+      seriesShows.find((s) =>
+        s.seasons.some((sn) =>
+          sn.episodes.some((ep) => ep.channel.id === activeChannel.id || ep.channel.url === activeChannel.url)
+        )
+      );
+    if (!show) return null;
+
+    for (let sIdx = 0; sIdx < show.seasons.length; sIdx++) {
+      const season = show.seasons[sIdx];
+      const epIdx = season.episodes.findIndex(
+        (ep) => ep.channel.id === activeChannel.id || ep.channel.url === activeChannel.url
+      );
+      if (epIdx >= 0) {
+        const nextEp = season.episodes[epIdx + 1] || show.seasons[sIdx + 1]?.episodes[0];
+        if (!nextEp) return null;
+        return {
+          channel: nextEp.channel,
+          episodeLabel: nextEp.episodeLabel,
+          title: nextEp.channel.name,
+          stillUrl: nextEp.channel.logo || show.logo,
+          synopsis: nextEp.channel.description,
+        };
+      }
+    }
+    return null;
+  }, [isFullscreen, activeChannel, selectedSeriesShow, seriesShows]);
+
+  const handleLoadXmltvEpg = useCallback(
+    async (xmlUrl: string) => {
+      if (!xmlUrl.trim()) return;
+      setEpgLoading(true);
+      try {
+        const { epgMap: parsedMap, matchedChannels } = await fetchXmltvEpg(
+          xmlUrl.trim(),
+          liveChannels
+        );
+        if (matchedChannels === 0) {
+          showToast('XMLTV loaded, but no channels matched tvg-id/name');
+          return;
+        }
+        setEpgMap((prev) => {
+          const merged = { ...prev, ...parsedMap };
+          if (settings.activePlaylistId) {
+            savePlaylistEpg(settings.activePlaylistId, merged).catch(() => {});
+          }
+          return merged;
+        });
+        setSettings((prev) => ({ ...prev, epgXmlUrl: xmlUrl.trim() }));
+        showToast(`XMLTV EPG loaded for ${matchedChannels.toLocaleString()} channels`);
+      } catch (err: any) {
+        showToast(err?.message || 'Failed to load XMLTV EPG');
+      } finally {
+        setEpgLoading(false);
+      }
+    },
+    [liveChannels, settings.activePlaylistId, showToast]
+  );
+
   const handleTuneChannel = useCallback(
     (ch: Channel, goFullscreen: boolean) => {
+      failedVariantsRef.current.clear();
       setForceStartFromZero(false);
+      if (activeChannel && activeChannel.kind === 'live' && ch.kind === 'live' && activeChannel.id !== ch.id) {
+        setPreviousLiveChannel(activeChannel);
+      }
       setActiveChannel(ch);
       setSettings((prev) => ({ ...prev, lastChannelId: ch.id }));
       if (settings.activePlaylistId) {
@@ -1098,12 +1470,319 @@ export const App: React.FC = () => {
         setRecentIds(hist.map((h) => h.channelId));
       }
       if (goFullscreen) {
+        setMiniPlayerChannel(null);
         setIsFullscreen(true);
         setOsdVisible(true);
       }
     },
-    [settings.activePlaylistId]
+    [activeChannel, settings.activePlaylistId]
   );
+
+  const handlePreviousChannel = useCallback(() => {
+    if (!previousLiveChannel) {
+      showToast('No previous channel yet');
+      return;
+    }
+    const target = previousLiveChannel;
+    if (activeChannel && activeChannel.kind === 'live') {
+      setPreviousLiveChannel(activeChannel);
+    }
+    failedVariantsRef.current.clear();
+    setActiveChannel(target);
+    setSettings((prev) => ({ ...prev, lastChannelId: target.id }));
+    showToast(`⇄ CH ${String(target.number).padStart(3, '0')} · ${target.name}`);
+  }, [previousLiveChannel, activeChannel, showToast]);
+
+  const handleAutoFallbackNeeded = useCallback(
+    (failedCh: Channel): boolean => {
+      const variants = variantsByChannelId.get(failedCh.id);
+      if (!variants || variants.length < 2) return false;
+      failedVariantsRef.current.add(failedCh.id);
+      const nextVar = variants.find((v) => !failedVariantsRef.current.has(v.channel.id));
+      if (!nextVar) return false;
+      setActiveChannel(nextVar.channel);
+      showToast(`Signal dropped — switched to ${nextVar.label} feed`);
+      return true;
+    },
+    [variantsByChannelId, showToast]
+  );
+
+  const handleMinimizeToMiniPlayer = useCallback(() => {
+    if (activeChannel && activeChannel.kind === 'live') {
+      setMiniPlayerChannel(activeChannel);
+    }
+    setIsFullscreen(false);
+    if (activeView === 'live') {
+      setActiveView('home');
+    }
+    showToast('Minimized to corner Mini-Player');
+  }, [activeChannel, activeView, showToast]);
+
+  const handleSleepTriggered = useCallback(() => {
+    setIsFullscreen(false);
+    setMiniPlayerChannel(null);
+    showToast('🌙 Sleep Timer finished — playback paused');
+  }, [showToast]);
+
+  const handleToggleDedupeLive = useCallback(() => {
+    setSettings((prev) => {
+      const next = prev.dedupeLiveChannels === false;
+      showToast(next ? 'Smart Channel Deduplication enabled' : 'Showing raw ungrouped channel list');
+      return { ...prev, dedupeLiveChannels: next };
+    });
+  }, [showToast]);
+
+  const handleHideGroup = useCallback(
+    (groupId: string, label: string) => {
+      setSettings((prev) => {
+        const cur = prev.hiddenGroups || [];
+        if (cur.includes(groupId)) return prev;
+        return { ...prev, hiddenGroups: [...cur, groupId] };
+      });
+      showToast(`Hidden "${label}" (restore anytime in Playlists)`);
+    },
+    [showToast]
+  );
+
+  const handleUnhideAllGroups = useCallback(() => {
+    setSettings((prev) => ({ ...prev, hiddenGroups: [] }));
+    showToast('All hidden categories restored');
+  }, [showToast]);
+
+  const handleToggleParentalPin = useCallback(() => {
+    if (settings.parentalPin) {
+      setPinModal({
+        open: true,
+        mode: 'verify',
+        title: 'Disable Parental PIN',
+        subtitle: 'Enter your current 4-digit PIN to remove lock',
+        error: null,
+        onSuccess: () => {
+          setSettings((prev) => ({ ...prev, parentalPin: null }));
+          setUnlockedGroups(new Set());
+          showToast('Parental PIN disabled');
+        },
+      });
+    } else {
+      setPinModal({
+        open: true,
+        mode: 'setup',
+        title: 'Set 4-Digit Parental PIN',
+        subtitle: 'Locks Adult categories behind this PIN',
+        error: null,
+      });
+    }
+  }, [settings.parentalPin, showToast]);
+
+  const handleRequestUnlockGroup = useCallback(
+    (groupId: string, label: string, onUnlocked: () => void) => {
+      setPinModal({
+        open: true,
+        mode: 'verify',
+        title: `Unlock ${label}`,
+        subtitle: 'Enter 4-digit Parental PIN to open this category',
+        error: null,
+        targetGroupId: groupId,
+        onSuccess: onUnlocked,
+      });
+    },
+    []
+  );
+
+  const handleSubmitPin = useCallback(
+    (enteredPin: string) => {
+      if (pinModal.mode === 'setup') {
+        setSettings((prev) => ({
+          ...prev,
+          parentalPin: enteredPin,
+          lockedGroups:
+            prev.lockedGroups && prev.lockedGroups.length > 0 ? prev.lockedGroups : ['adult'],
+        }));
+        setPinModal((p) => ({ ...p, open: false, error: null }));
+        showToast('🔒 Parental PIN enabled (Adult categories locked)');
+        return;
+      }
+
+      if (enteredPin === settings.parentalPin) {
+        const targetGrp = pinModal.targetGroupId;
+        const cb = pinModal.onSuccess;
+        if (targetGrp) {
+          setUnlockedGroups((prev) => {
+            const next = new Set(prev);
+            next.add(targetGrp);
+            return next;
+          });
+        }
+        setPinModal((p) => ({ ...p, open: false, error: null }));
+        cb?.();
+      } else {
+        setPinModal((p) => ({ ...p, error: 'Incorrect PIN — try again' }));
+      }
+    },
+    [pinModal, settings.parentalPin, showToast]
+  );
+
+  // Phone -> TV Cast command sender (active on paired Web Player /watch?code=...)
+  const handleCastToTv = useMemo(() => {
+    if (!pairedTvCode) return undefined;
+    return async (ch: Channel) => {
+      try {
+        const baseUrl = getCompanionBaseUrl();
+        const res = await fetch(`${baseUrl}/api/tv`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code: pairedTvCode,
+            action: 'remote_command',
+            command: {
+              action: 'play',
+              channelId: ch.id,
+              url: ch.url,
+              name: ch.name,
+              kind: ch.kind,
+            },
+          }),
+        });
+        if (!res.ok) throw new Error('Cast failed');
+        showToast(`📺 Sent "${ch.name}" to TV (${pairedTvCode})`);
+      } catch {
+        showToast('Could not reach TV sync server');
+      }
+    };
+  }, [pairedTvCode, showToast]);
+
+  // Background TV Remote Command Listener + Cloud Favorites/WatchProgress Sync (Upstash Redis)
+  useEffect(() => {
+    if (channels.length === 0) return;
+    const syncCode = isWebWatchMode ? pairedTvCode : getOrCreateTvDeviceCode();
+    if (!syncCode) return;
+
+    const baseUrl = getCompanionBaseUrl();
+
+    const pollTvCommandsAndCloudSync = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetch(
+          `${baseUrl}/api/tv?code=${encodeURIComponent(syncCode)}&role=${isWebWatchMode ? 'web' : 'tv'}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const dev = data?.device;
+        if (!dev) return;
+
+        // 1. Merge cloud Favorites + Continue Watching once on boot
+        if (!cloudSyncHydratedRef.current && dev.userSync) {
+          cloudSyncHydratedRef.current = true;
+          if (Array.isArray(dev.userSync.favorites) && dev.userSync.favorites.length > 0) {
+            setFavorites((prev) => {
+              const merged = Array.from(new Set([...prev, ...dev.userSync.favorites]));
+              saveFavorites(merged);
+              return merged;
+            });
+          }
+          if (Array.isArray(dev.userSync.watchProgress) && dev.userSync.watchProgress.length > 0) {
+            setWatchProgress((prev) => {
+              const byKey = new Map<string, WatchProgressEntry>();
+              for (const p of dev.userSync.watchProgress as WatchProgressEntry[]) {
+                if (p && p.url) byKey.set(p.url, p);
+              }
+              for (const p of prev) {
+                const ex = byKey.get(p.url);
+                if (!ex || p.updatedAt >= ex.updatedAt) byKey.set(p.url, p);
+              }
+              const merged = Array.from(byKey.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+              saveWatchProgressList(merged);
+              return merged;
+            });
+          }
+        }
+
+        // 2. On LG TV, execute incoming Phone Remote / "Play on TV" command immediately!
+        if (!isWebWatchMode && dev.pendingCommand) {
+          const cmd = dev.pendingCommand as RemoteCastCommand;
+          const isFresh = Date.now() - (cmd.createdAt || 0) < 90_000;
+          if (isFresh && !handledCmdIdsRef.current.has(cmd.id)) {
+            handledCmdIdsRef.current.add(cmd.id);
+
+            // Acknowledge immediately so it never fires twice
+            fetch(`${baseUrl}/api/tv`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ code: syncCode, action: 'ack_command', commandId: cmd.id }),
+            }).catch(() => {});
+
+            if (cmd.action === 'play') {
+              const matched =
+                (cmd.channelId && channels.find((c) => c.id === cmd.channelId)) ||
+                (cmd.url && channels.find((c) => c.url === cmd.url)) ||
+                (cmd.name &&
+                  channels.find((c) => normalizeText(c.name) === normalizeText(cmd.name!)));
+
+              if (matched) {
+                handleTuneChannel(matched, true);
+                showToast(`📺 Playing from phone: ${matched.name}`);
+              } else if (cmd.url) {
+                const adhoc: Channel = {
+                  id: cmd.channelId || `cast-${Date.now()}`,
+                  number: 0,
+                  name: cmd.name || 'Cast Stream',
+                  url: cmd.url,
+                  group: 'Cast',
+                  kind: cmd.kind || 'live',
+                  format: cmd.url.includes('.m3u8') ? 'hls' : cmd.url.includes('.mp4') ? 'mp4' : 'ts',
+                };
+                handleTuneChannel(adhoc, true);
+                showToast(`📺 Playing from phone: ${adhoc.name}`);
+              }
+            } else if (cmd.action === 'play_pause') {
+              fullscreenPlayerRef.current?.togglePlayPause();
+              pokeOsd();
+            } else if (cmd.action === 'mute') {
+              fullscreenPlayerRef.current?.toggleMute();
+              pokeOsd();
+            } else if (cmd.action === 'ch_up') {
+              handleChannelStep(1);
+            } else if (cmd.action === 'ch_down') {
+              handleChannelStep(-1);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal network hiccup
+      }
+    };
+
+    pollTvCommandsAndCloudSync();
+    if (isWebWatchMode) return;
+    const id = window.setInterval(pollTvCommandsAndCloudSync, 4000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channels.length, isWebWatchMode, pairedTvCode]);
+
+  // Debounced cloud sync of Favorites & Watch Progress to Upstash Redis
+  useEffect(() => {
+    if (channels.length === 0) return;
+    const syncCode = isWebWatchMode ? pairedTvCode : getOrCreateTvDeviceCode();
+    if (!syncCode) return;
+    if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
+    cloudSyncTimerRef.current = window.setTimeout(() => {
+      const baseUrl = getCompanionBaseUrl();
+      fetch(`${baseUrl}/api/tv`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: syncCode,
+          action: 'sync_state',
+          favorites: favorites.slice(0, 300),
+          watchProgress: watchProgress.slice(0, 80),
+        }),
+      }).catch(() => {});
+    }, 2500);
+    return () => {
+      if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
+    };
+  }, [favorites, watchProgress, channels.length, isWebWatchMode, pairedTvCode]);
 
   const handleStartOverChannel = useCallback(
     (ch: Channel) => {
@@ -1159,7 +1838,12 @@ export const App: React.FC = () => {
 
   const handleChannelStep = useCallback(
     (delta: 1 | -1) => {
-      const pool = liveChannels.length > 0 ? liveChannels : channels;
+      const pool =
+        displayLiveChannels.length > 0
+          ? displayLiveChannels
+          : liveChannels.length > 0
+          ? liveChannels
+          : channels;
       if (pool.length === 0) return;
       const curIdx = activeChannel ? pool.findIndex((c) => c.id === activeChannel.id) : 0;
       const safeIdx = curIdx >= 0 ? curIdx : 0;
@@ -1169,7 +1853,16 @@ export const App: React.FC = () => {
       if (isFullscreen) pokeOsd();
       showToast(`CH ${String(nextCh.number).padStart(3, '0')} · ${nextCh.name}`);
     },
-    [liveChannels, channels, activeChannel, handleTuneChannel, isFullscreen, pokeOsd, showToast]
+    [
+      displayLiveChannels,
+      liveChannels,
+      channels,
+      activeChannel,
+      handleTuneChannel,
+      isFullscreen,
+      pokeOsd,
+      showToast,
+    ]
   );
 
   const handleDigitPress = useCallback(
@@ -1222,6 +1915,7 @@ export const App: React.FC = () => {
   const handleSelectView = useCallback(
     (view: AppView) => {
       setIsFullscreen(false);
+      if (view === 'live') setMiniPlayerChannel(null);
       if (view !== 'series') setSelectedSeriesShow(null);
       if (view !== 'movies') setSelectedMovie(null);
       if (view !== 'onboarding' && channels.length === 0) {
@@ -1280,6 +1974,18 @@ export const App: React.FC = () => {
         setExitModalOpen(false);
         return;
       }
+      if (pinModal.open) {
+        setPinModal((p) => ({ ...p, open: false, error: null }));
+        return;
+      }
+      if (trailerModal.open) {
+        setTrailerModal({ open: false, title: '', key: null });
+        return;
+      }
+      if (personModalName) {
+        setPersonModalName(null);
+        return;
+      }
       if (showWizard) {
         if (channels.length > 0) {
           setShowWizard(false);
@@ -1312,6 +2018,9 @@ export const App: React.FC = () => {
     },
     [
       exitModalOpen,
+      pinModal.open,
+      trailerModal.open,
+      personModalName,
       showWizard,
       channels.length,
       audioModalOpen,
@@ -1334,6 +2043,12 @@ export const App: React.FC = () => {
 
   const activeScope = exitModalOpen
     ? 'exit-modal'
+    : pinModal.open
+    ? 'pin-modal'
+    : trailerModal.open
+    ? 'trailer-modal'
+    : personModalName
+    ? 'person-modal'
     : audioModalOpen
     ? 'audio-modal'
     : showWizard
@@ -1382,6 +2097,7 @@ export const App: React.FC = () => {
           showToast(seconds > 0 ? `Forward +${seconds}s` : `Rewind ${seconds}s`);
         }
       }}
+      onPrevChannel={handlePreviousChannel}
       onAnyActivity={pokeOsd}
     >
       <AppShell
@@ -1399,6 +2115,9 @@ export const App: React.FC = () => {
         activePlaylist={activePlaylist}
         channels={channels}
         liveChannels={liveChannels}
+        displayLiveChannels={displayLiveChannels}
+        liveDuplicateCount={liveDuplicateCount}
+        variantsByChannelId={variantsByChannelId}
         movieChannels={movieChannels}
         selectedMovie={selectedMovie}
         seriesShowCount={seriesShows.length > 0 ? seriesShows.length : seriesShowCount}
@@ -1409,11 +2128,21 @@ export const App: React.FC = () => {
         searchIndex={searchIndex}
         quickSearchTopics={quickSearchTopics}
         epgMap={epgMap}
+        epgLoading={epgLoading}
+        trendingData={trendingData}
         activeChannel={activeChannel}
+        miniPlayerChannel={miniPlayerChannel}
+        hasPreviousChannel={Boolean(previousLiveChannel)}
+        nextEpisodeInfo={nextEpisodeInfo}
         activeResumeSec={activeResumeSec}
         favoritesSet={favoritesSet}
         recentChannelIds={recentIds}
         watchProgress={watchProgress}
+        unlockedGroups={unlockedGroups}
+        pinModal={pinModal}
+        trailerModal={trailerModal}
+        personModalName={personModalName}
+        pairedTvCode={pairedTvCode}
         settings={settings}
         nowMs={nowMs}
         loadingPlaylist={loadingPlaylist}
@@ -1449,17 +2178,58 @@ export const App: React.FC = () => {
         onCloseAudioModal={() => setAudioModalOpen(false)}
         onSelectAudioTrack={(id) => {
           fullscreenPlayerRef.current?.setAudioTrack(id);
+          const picked = audioTracks.find((t) => t.id === id);
+          if (picked?.lang || picked?.label) {
+            setSettings((prev) => ({
+              ...prev,
+              preferredAudioLang: picked.lang || picked.label,
+            }));
+          }
           setAudioTracks((prev) => prev.map((t) => ({ ...t, active: t.id === id })));
-          showToast('Audio track updated');
+          showToast('Audio track saved');
         }}
         onSelectSubtitleTrack={(id) => {
           fullscreenPlayerRef.current?.setSubtitleTrack(id);
+          const picked = subtitleTracks.find((t) => t.id === id);
+          setSettings((prev) => ({
+            ...prev,
+            preferredSubtitleLang: id === -1 ? 'off' : picked?.lang || picked?.label || null,
+          }));
           setSubtitleTracks((prev) => prev.map((t) => ({ ...t, active: t.id === id })));
-          showToast(id === -1 ? 'Subtitles off' : 'Subtitles updated');
+          showToast(id === -1 ? 'Subtitles off (saved)' : 'Subtitle preference saved');
+        }}
+        onChangeSubtitleStyle={(style) => {
+          setSettings((prev) => ({ ...prev, subtitleStyle: style }));
         }}
         onMinimizeFullscreen={() => {
           setIsFullscreen(false);
         }}
+        onMinimizeToMiniPlayer={handleMinimizeToMiniPlayer}
+        onCloseMiniPlayer={() => setMiniPlayerChannel(null)}
+        onExpandMiniPlayer={() => {
+          if (miniPlayerChannel) {
+            setActiveChannel(miniPlayerChannel);
+            setMiniPlayerChannel(null);
+            setIsFullscreen(true);
+            setOsdVisible(true);
+          }
+        }}
+        onPreviousChannel={handlePreviousChannel}
+        onAutoFallbackNeeded={handleAutoFallbackNeeded}
+        onSleepTriggered={handleSleepTriggered}
+        onLoadXmltvEpg={handleLoadXmltvEpg}
+        onToggleDedupeLive={handleToggleDedupeLive}
+        onHideGroup={handleHideGroup}
+        onUnhideAllGroups={handleUnhideAllGroups}
+        onToggleParentalPin={handleToggleParentalPin}
+        onRequestUnlockGroup={handleRequestUnlockGroup}
+        onSubmitPin={handleSubmitPin}
+        onCancelPin={() => setPinModal((p) => ({ ...p, open: false, error: null }))}
+        onOpenTrailer={(title, key) => setTrailerModal({ open: true, title, key })}
+        onCloseTrailer={() => setTrailerModal({ open: false, title: '', key: null })}
+        onSelectPerson={(name) => setPersonModalName(name)}
+        onClosePerson={() => setPersonModalName(null)}
+        onCastToTv={handleCastToTv}
         onChannelStep={handleChannelStep}
         onColorKey={handleColorKey}
         onCancelExit={() => setExitModalOpen(false)}

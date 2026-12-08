@@ -24,6 +24,15 @@ interface OnboardingViewProps {
   onSelectPlaylist: (id: string) => void;
   onDeletePlaylist: (id: string) => void;
   onOpenSetupGuide?: () => void;
+  epgXmlUrl?: string | null;
+  epgLoading?: boolean;
+  onLoadXmltvEpg?: (url: string) => Promise<void>;
+  parentalPinSet?: boolean;
+  onToggleParentalPin?: () => void;
+  dedupeLiveChannels?: boolean;
+  onToggleDedupeLive?: () => void;
+  hiddenGroups?: string[];
+  onUnhideAllGroups?: () => void;
 }
 
 type InputTab = 'm3u' | 'file' | 'xtream' | 'paste';
@@ -83,9 +92,19 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   onSelectPlaylist,
   onDeletePlaylist,
   onOpenSetupGuide,
+  epgXmlUrl = null,
+  epgLoading = false,
+  onLoadXmltvEpg,
+  parentalPinSet = false,
+  onToggleParentalPin,
+  dedupeLiveChannels = true,
+  onToggleDedupeLive,
+  hiddenGroups = [],
+  onUnhideAllGroups,
 }) => {
   const [tab, setTab] = useState<InputTab>('m3u');
   const [uiAudioOn, setUiAudioOn] = useState<boolean>(() => isUiSoundsEnabled());
+  const [epgUrlInput, setEpgUrlInput] = useState<string>(epgXmlUrl || '');
   const [m3uName, setM3uName] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
   const [m3uRaw, setM3uRaw] = useState('');
@@ -519,6 +538,74 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               </div>
             </div>
           )}
+        </div>
+
+        {/* XMLTV EPG + Parental Control + Library Hygiene Settings */}
+        <div className="bg-[#111114] border border-[#232329] p-4 sm:p-5 space-y-4">
+          <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">
+            EPG Guide &amp; Library Controls
+          </div>
+
+          {onLoadXmltvEpg && (
+            <div className="space-y-2.5">
+              <BrutalTextInput
+                focusId="input-epg-xml-url"
+                label="XMLTV EPG URL (Real Now & Next Guide)"
+                value={epgUrlInput}
+                placeholder="https://provider.com/xmltv.php?username=...&password=..."
+                onChange={setEpgUrlInput}
+              />
+              <div className="flex flex-wrap items-center justify-between">
+                <span className="font-tv-mono text-[11px] text-[#666672] mb-1">
+                  Xtream playlists auto-fetch XMLTV when imported.
+                </span>
+                <BrutalButton
+                  focusId="submit-epg-xml"
+                  variant="volt"
+                  disabled={epgLoading || !epgUrlInput.trim()}
+                  onPress={() => onLoadXmltvEpg(epgUrlInput.trim())}
+                  className="px-4 py-1.5 text-xs"
+                >
+                  {epgLoading ? 'Loading EPG…' : '↻ Load XMLTV Guide'}
+                </BrutalButton>
+              </div>
+            </div>
+          )}
+
+          <div className="pt-3 border-t border-[#1D1D23] flex flex-wrap items-center space-x-2">
+            {onToggleParentalPin && (
+              <BrutalButton
+                focusId="settings-pin-btn"
+                variant={parentalPinSet ? 'coral' : 'dark'}
+                onPress={onToggleParentalPin}
+                className="px-3.5 py-2 text-xs mb-1.5"
+              >
+                {parentalPinSet ? '🔒 Parental PIN: Active (Disable)' : '🔓 Set 4-Digit Parental PIN'}
+              </BrutalButton>
+            )}
+
+            {onToggleDedupeLive && (
+              <BrutalButton
+                focusId="settings-dedupe-btn"
+                variant={dedupeLiveChannels ? 'volt' : 'dark'}
+                onPress={onToggleDedupeLive}
+                className="px-3.5 py-2 text-xs mb-1.5"
+              >
+                {dedupeLiveChannels ? '✓ Smart Channel Dedupe: On' : 'Smart Channel Dedupe: Off'}
+              </BrutalButton>
+            )}
+
+            {hiddenGroups.length > 0 && onUnhideAllGroups && (
+              <BrutalButton
+                focusId="settings-unhide-btn"
+                variant="default"
+                onPress={onUnhideAllGroups}
+                className="px-3.5 py-2 text-xs mb-1.5"
+              >
+                Unhide {hiddenGroups.length} Hidden Group{hiddenGroups.length === 1 ? '' : 's'}
+              </BrutalButton>
+            )}
+          </div>
         </div>
       </div>
 

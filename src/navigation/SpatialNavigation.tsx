@@ -60,6 +60,7 @@ interface SpatialProviderProps {
   onPlayPause?: () => void;
   onStop?: () => void;
   onSeekDelta?: (seconds: number) => void;
+  onPrevChannel?: () => void;
   onAnyActivity?: () => void;
 }
 
@@ -79,6 +80,7 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
   onPlayPause,
   onStop,
   onSeekDelta,
+  onPrevChannel,
   onAnyActivity,
 }) => {
   const nodesRef = useRef<Map<string, RegisteredNode>>(new Map());
@@ -109,6 +111,7 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
     onPlayPause,
     onStop,
     onSeekDelta,
+    onPrevChannel,
     onAnyActivity,
   });
   callbacksRef.current = {
@@ -120,6 +123,7 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
     onPlayPause,
     onStop,
     onSeekDelta,
+    onPrevChannel,
     onAnyActivity,
   };
 
@@ -429,6 +433,11 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
         case 'FAST_FORWARD': {
           e.preventDefault();
           callbacksRef.current.onSeekDelta?.(10);
+          break;
+        }
+        case 'PREV_CHANNEL': {
+          e.preventDefault();
+          callbacksRef.current.onPrevChannel?.();
           break;
         }
       }

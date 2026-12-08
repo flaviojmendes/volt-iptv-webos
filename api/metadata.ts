@@ -9,6 +9,8 @@ const IMG_STILL = 'https://image.tmdb.org/t/p/w500';
 
 const REDIS_TTL_TITLE_SEC = 30 * 86_400; // 30 days
 const REDIS_TTL_SEASON_SEC = 14 * 86_400; // 14 days
+const REDIS_TTL_TRENDING_SEC = 12 * 3_600; // 12 hours
+const REDIS_TTL_PERSON_SEC = 7 * 86_400; // 7 days
 const REDIS_TTL_MISS_SEC = 3_600; // 1 hour negative cache
 
 const CORS_HEADERS: Record<string, string> = {
@@ -141,6 +143,24 @@ function pickBestCandidate(results: any[], query: string, year: string, isMovie:
   return best || results[0];
 }
 
+function pickBestYoutubeTrailer(videos: any): string | undefined {
+  const results = Array.isArray(videos?.results) ? videos.results : [];
+  const yt = results.filter(
+    (v: any) =>
+      String(v?.site || '').toLowerCase() === 'youtube' &&
+      typeof v?.key === 'string' &&
+      v.key.trim().length > 0
+  );
+  if (yt.length === 0) return undefined;
+  const preferred =
+    yt.find((v: any) => v.type === 'Trailer' && v.official) ||
+    yt.find((v: any) => v.type === 'Trailer') ||
+    yt.find((v: any) => v.type === 'Teaser' && v.official) ||
+    yt.find((v: any) => v.type === 'Teaser') ||
+    yt[0];
+  return preferred?.key ? String(preferred.key).trim() : undefined;
+}
+
 export async function OPTIONS(): Promise<Response> {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
@@ -158,6 +178,154 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   const redis = getRedis();
+
+  // ==========================================================================
+  // MODE 0: TRENDING & TOP-RATED CATALOG TITLES (for smart library rails)
+  // ==========================================================================
+  if (kind === 'trending') {
+    const cacheKey = 'volt:tmdb:v2:trending';
+    if (redis) {
+      try {
+        const cached = await redis.get<any>(cacheKey);
+        if (cached) {
+          safeMetric('volt.metadata.lookup', 1, { kind: 'trending', source: 'redis_hit' });
+          return new Response(JSON.stringify({ configured: true, cached: true, trending: cached }), {
+            status: 200,
+            headers: CORS_HEADERS,
+          });
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    const [tMov, tTv, topMov, topTv] = await Promise.all([
+      tmdbFetch('/trending/movie/week', { language: 'pt-BR' }),
+      tmdbFetch('/trending/tv/week', { language: 'pt-BR' }),
+      tmdbFetch('/movie/top_rated', { language: 'pt-BR', page: '1' }),
+      tmdbFetch('/tv/top_rated', { language: 'pt-BR', page: '1' }),
+    ]);
+
+    const extractTitles = (data: any, isMov: boolean) => {
+      const arr = Array.isArray(data?.results) ? data.results : [];
+      return arr.slice(0, 20).map((r: any) => ({
+        title: String(isMov ? r.title || '' : r.name || '').trim(),
+        originalTitle: String(isMov ? r.original_title || '' : r.original_name || '').trim(),
+        rating: typeof r.vote_average === 'number' ? Number(r.vote_average.toFixed(1)) : undefined,
+      }));
+    };
+
+    const trending = {
+      movies: extractTitles(tMov, true),
+      series: extractTitles(tTv, false),
+      topRatedMovies: extractTitles(topMov, true),
+      topRatedSeries: extractTitles(topTv, false),
+    };
+
+    if (redis && (trending.movies.length > 0 || trending.series.length > 0)) {
+      redis.set(cacheKey, trending, { ex: REDIS_TTL_TRENDING_SEC }).catch(() => {});
+    }
+
+    safeMetric('volt.metadata.lookup', 1, { kind: 'trending', source: 'tmdb' });
+    return new Response(JSON.stringify({ configured: true, cached: false, trending }), {
+      status: 200,
+      headers: CORS_HEADERS,
+    });
+  }
+
+  // ==========================================================================
+  // MODE 0B: PERSON CREDITS (Actor / Director discovery matched to user library)
+  // ==========================================================================
+  if (kind === 'person') {
+    const personName = (reqUrl.searchParams.get('name') || '').trim();
+    if (personName.length < 2) {
+      return new Response(JSON.stringify({ configured: true, person: null, titles: [] }), {
+        status: 200,
+        headers: CORS_HEADERS,
+      });
+    }
+
+    const cacheKey = `volt:tmdb:v2:person:${normalizeKey(personName)}`;
+    if (redis) {
+      try {
+        const cached = await redis.get<any>(cacheKey);
+        if (cached) {
+          safeMetric('volt.metadata.lookup', 1, { kind: 'person', source: 'redis_hit' });
+          return new Response(JSON.stringify({ configured: true, cached: true, ...cached }), {
+            status: 200,
+            headers: CORS_HEADERS,
+          });
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    const search = await tmdbFetch('/search/person', {
+      query: personName,
+      language: 'pt-BR',
+      include_adult: 'false',
+    });
+    const bestPerson = Array.isArray(search?.results) ? search.results[0] : null;
+    if (!bestPerson?.id) {
+      return new Response(JSON.stringify({ configured: true, cached: false, person: null, titles: [] }), {
+        status: 200,
+        headers: CORS_HEADERS,
+      });
+    }
+
+    const credits = await tmdbFetch(`/person/${bestPerson.id}/combined_credits`, {
+      language: 'pt-BR',
+    });
+
+    const rawList = [
+      ...(Array.isArray(credits?.cast) ? credits.cast : []),
+      ...(Array.isArray(credits?.crew)
+        ? credits.crew.filter((c: any) => c?.job === 'Director' || c?.job === 'Creator')
+        : []),
+    ];
+
+    rawList.sort((a: any, b: any) => (b?.popularity || 0) - (a?.popularity || 0));
+    const seen = new Set<string>();
+    const titles: Array<{ title: string; originalTitle?: string; mediaType: 'movie' | 'tv'; year?: string }> = [];
+
+    for (let i = 0; i < rawList.length && titles.length < 60; i++) {
+      const c = rawList[i];
+      const mt = c?.media_type === 'tv' ? 'tv' : 'movie';
+      const t = String(mt === 'movie' ? c.title || '' : c.name || '').trim();
+      const orig = String(mt === 'movie' ? c.original_title || '' : c.original_name || '').trim();
+      const dedupeKey = `${mt}:${normalizeKey(orig || t)}`;
+      if (!t || seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      const dateStr = String(mt === 'movie' ? c.release_date || '' : c.first_air_date || '');
+      titles.push({
+        title: t,
+        originalTitle: orig && orig !== t ? orig : undefined,
+        mediaType: mt,
+        year: dateStr.length >= 4 ? dateStr.slice(0, 4) : undefined,
+      });
+    }
+
+    const payload = {
+      person: {
+        id: Number(bestPerson.id),
+        name: String(bestPerson.name || personName),
+        department: String(bestPerson.known_for_department || ''),
+        profileUrl: bestPerson.profile_path ? `${IMG_W185}${bestPerson.profile_path}` : undefined,
+      },
+      titles,
+    };
+
+    if (redis) {
+      redis.set(cacheKey, payload, { ex: REDIS_TTL_PERSON_SEC }).catch(() => {});
+    }
+
+    safeMetric('volt.metadata.lookup', 1, { kind: 'person', source: 'tmdb' });
+    return new Response(JSON.stringify({ configured: true, cached: false, ...payload }), {
+      status: 200,
+      headers: CORS_HEADERS,
+    });
+  }
 
   // ==========================================================================
   // MODE A: TV SEASON EPISODES (official stills, pt-BR titles & episode synopses)
@@ -245,7 +413,7 @@ export async function GET(request: Request): Promise<Response> {
 
   const isMovie = kind !== 'series' && kind !== 'tv';
   const normKind = isMovie ? 'movie' : 'series';
-  const cacheKey = `volt:tmdb:v1:${normKind}:${normalizeKey(rawTitle)}:${year || 'any'}`;
+  const cacheKey = `volt:tmdb:v2:${normKind}:${normalizeKey(rawTitle)}:${year || 'any'}`;
 
   if (redis) {
     try {
@@ -293,8 +461,8 @@ export async function GET(request: Request): Promise<Response> {
 
   const detailPath = isMovie ? `/movie/${best.id}` : `/tv/${best.id}`;
   const append = isMovie
-    ? 'credits,release_dates,external_ids'
-    : 'credits,content_ratings,external_ids';
+    ? 'credits,release_dates,external_ids,videos,recommendations'
+    : 'credits,content_ratings,external_ids,videos,recommendations';
 
   const details = await tmdbFetch(detailPath, {
     language: 'pt-BR',
@@ -308,14 +476,30 @@ export async function GET(request: Request): Promise<Response> {
     });
   }
 
-  // Fallback to en-US overview if Portuguese overview is missing on TMDB
+  // Fallback to en-US overview & videos if Portuguese overview or trailer is missing on TMDB
   let synopsis = String(details.overview || '').trim();
   let tagline = String(details.tagline || '').trim();
-  if (!synopsis) {
-    const enDetails = await tmdbFetch(detailPath, { language: 'en-US' });
-    if (enDetails?.overview) synopsis = String(enDetails.overview).trim();
+  let trailerKey = pickBestYoutubeTrailer(details.videos);
+  if (!synopsis || !trailerKey) {
+    const enDetails = await tmdbFetch(detailPath, {
+      language: 'en-US',
+      append_to_response: !trailerKey ? 'videos' : '',
+    });
+    if (!synopsis && enDetails?.overview) synopsis = String(enDetails.overview).trim();
     if (!tagline && enDetails?.tagline) tagline = String(enDetails.tagline).trim();
+    if (!trailerKey) trailerKey = pickBestYoutubeTrailer(enDetails?.videos);
   }
+
+  const recommendations = Array.isArray(details.recommendations?.results)
+    ? details.recommendations.results.slice(0, 14).map((r: any) => {
+        const dt = String(isMovie ? r.release_date || '' : r.first_air_date || '');
+        return {
+          title: String(isMovie ? r.title || '' : r.name || '').trim(),
+          originalTitle: String(isMovie ? r.original_title || '' : r.original_name || '').trim() || undefined,
+          year: dt.length >= 4 ? dt.slice(0, 4) : undefined,
+        };
+      }).filter((r: any) => r.title)
+    : [];
 
   const genres = Array.isArray(details.genres)
     ? details.genres
@@ -373,6 +557,9 @@ export async function GET(request: Request): Promise<Response> {
     posterUrl: details.poster_path ? `${IMG_W500}${details.poster_path}` : undefined,
     artworkUrl: details.poster_path ? `${IMG_W500}${details.poster_path}` : undefined,
     releaseYear: releaseDateStr.length >= 4 ? releaseDateStr.slice(0, 4) : undefined,
+    trailerKey,
+    trailerUrl: trailerKey ? `https://www.youtube.com/watch?v=${trailerKey}` : undefined,
+    recommendations,
   };
 
   if (redis) {

@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel, WatchProgressEntry } from '../types/iptv';
-import { buildCleanGroups, cleanGroupLabel } from '../utils/catalog';
+import { buildCleanGroups, cleanGroupLabel, normalizeText } from '../utils/catalog';
 import { formatPlaybackTime, formatTimeLeft } from '../storage/db';
-import { cleanSearchTitle, fetchTitleMetadata, TitleMetadata } from '../services/metadata';
+import {
+  cleanSearchTitle,
+  fetchTitleMetadata,
+  TitleMetadata,
+  TrendingCatalogData,
+} from '../services/metadata';
 import { BrutalButton } from '../components/BrutalUI';
 import { TrailerPreview } from '../components/TrailerPreview';
 import { CatalogItem, CatalogRail, NetflixCatalog } from '../components/NetflixCatalog';
@@ -14,10 +19,14 @@ interface MoviesViewProps {
   favoritesSet: Set<string>;
   recentChannelIds: string[];
   watchProgress: WatchProgressEntry[];
+  trendingData?: TrendingCatalogData | null;
   onSelectMovie: (movie: Channel | null) => void;
   onPlayMovie: (movie: Channel) => void;
   onStartOverMovie: (movie: Channel) => void;
   onToggleFavorite: (movie: Channel) => void;
+  onSelectPerson?: (name: string) => void;
+  onOpenTrailer?: (title: string, youtubeKey: string) => void;
+  onCastToTv?: (movie: Channel) => void;
   scope?: string;
 }
 
@@ -111,10 +120,14 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
   favoritesSet,
   recentChannelIds,
   watchProgress,
+  trendingData = null,
   onSelectMovie,
   onPlayMovie,
   onStartOverMovie,
   onToggleFavorite,
+  onSelectPerson,
+  onOpenTrailer,
+  onCastToTv,
   scope = 'root',
 }) => {
   const { setFocus } = useSpatialNavigation();
@@ -324,6 +337,46 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     return [];
   }, [continueWatchingItems, newReleaseMovies, movies, groupByChannelId, toCatalogItem]);
 
+  // Match TMDB Trending & Top Rated movies against user's own IPTV library (fast O(N) once)
+  const { trendingMovieItems, topRatedMovieItems } = useMemo(() => {
+    if (!trendingData || movies.length === 0) {
+      return { trendingMovieItems: [] as CatalogItem[], topRatedMovieItems: [] as CatalogItem[] };
+    }
+    const buildSet = (arr: Array<{ title: string; originalTitle?: string; rating?: number }>) => {
+      const map = new Map<string, number | undefined>();
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i].title) map.set(normalizeText(arr[i].title), arr[i].rating);
+        if (arr[i].originalTitle) map.set(normalizeText(arr[i].originalTitle!), arr[i].rating);
+      }
+      return map;
+    };
+
+    const tMap = buildSet(trendingData.movies);
+    const rMap = buildSet(trendingData.topRatedMovies);
+    const tList: CatalogItem[] = [];
+    const rList: CatalogItem[] = [];
+    const seenT = new Set<string>();
+    const seenR = new Set<string>();
+
+    for (let i = 0; i < movies.length; i++) {
+      const m = movies[i];
+      const norm = normalizeText(cleanSearchTitle(m.name));
+      if (tList.length < 24 && tMap.has(norm) && !seenT.has(norm)) {
+        seenT.add(norm);
+        const item = toCatalogItem(m, groupByChannelId.get(m.id) || 'general');
+        const rt = tMap.get(norm);
+        tList.push({ ...item, badge: rt ? `★ ${rt.toFixed(1)} TRENDING` : 'TRENDING' });
+      }
+      if (rList.length < 24 && rMap.has(norm) && !seenR.has(norm)) {
+        seenR.add(norm);
+        const item = toCatalogItem(m, groupByChannelId.get(m.id) || 'general');
+        const rt = rMap.get(norm);
+        rList.push({ ...item, badge: rt ? `★ ${rt.toFixed(1)} TOP` : 'TOP RATED' });
+      }
+    }
+    return { trendingMovieItems: tList, topRatedMovieItems: rList };
+  }, [trendingData, movies, groupByChannelId, toCatalogItem]);
+
   const rails = useMemo<CatalogRail[]>(() => {
     const list: CatalogRail[] = [];
 
@@ -344,6 +397,24 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
         totalCount: favoriteItems.length,
         items: favoriteItems.slice(0, RAIL_ITEM_CAP),
         seeAllGenreId: 'FAVORITES',
+      });
+    }
+
+    if (trendingMovieItems.length >= 3) {
+      list.push({
+        id: 'rail-tmdb-trending',
+        title: 'Trending Now (TMDB)',
+        totalCount: trendingMovieItems.length,
+        items: trendingMovieItems,
+      });
+    }
+
+    if (topRatedMovieItems.length >= 3) {
+      list.push({
+        id: 'rail-tmdb-toprated',
+        title: 'Top Rated Movies (TMDB)',
+        totalCount: topRatedMovieItems.length,
+        items: topRatedMovieItems,
       });
     }
 
@@ -399,6 +470,8 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
   }, [
     continueWatchingItems,
     favoriteItems,
+    trendingMovieItems,
+    topRatedMovieItems,
     newReleaseMovies,
     uhdMovies,
     genreGroups,
@@ -448,14 +521,39 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
 
   const relatedMovies = useMemo(() => {
     if (!selectedMovie) return [] as Channel[];
+    const out: Channel[] = [];
+    const seenIds = new Set<string>([selectedMovie.id]);
+
+    // First prioritize TMDB-recommended titles that actually exist in the user's IPTV playlist
+    if (detailMeta?.recommendations && detailMeta.recommendations.length > 0) {
+      const recSet = new Set<string>();
+      for (let i = 0; i < detailMeta.recommendations.length; i++) {
+        const r = detailMeta.recommendations[i];
+        if (r.title) recSet.add(normalizeText(r.title));
+        if (r.originalTitle) recSet.add(normalizeText(r.originalTitle));
+      }
+      for (let i = 0; i < movies.length && out.length < 10; i++) {
+        const m = movies[i];
+        if (seenIds.has(m.id)) continue;
+        const norm = normalizeText(cleanSearchTitle(m.name));
+        if (recSet.has(norm)) {
+          seenIds.add(m.id);
+          out.push(m);
+        }
+      }
+    }
+
+    // Fill remaining slots with same-genre movies
     const gId = groupByChannelId.get(selectedMovie.id);
     const bucket = (gId ? moviesByGroupId.get(gId) : null) || movies;
-    const out: Channel[] = [];
     for (let i = 0; i < bucket.length && out.length < 12; i++) {
-      if (bucket[i].id !== selectedMovie.id) out.push(bucket[i]);
+      if (!seenIds.has(bucket[i].id)) {
+        seenIds.add(bucket[i].id);
+        out.push(bucket[i]);
+      }
     }
     return out;
-  }, [selectedMovie, groupByChannelId, moviesByGroupId, movies]);
+  }, [selectedMovie, detailMeta?.recommendations, groupByChannelId, moviesByGroupId, movies]);
 
   // ==========================================================================
   // STAGE 2: NETFLIX MOVIE DETAIL SCREEN (SYNOPSIS, DETAILS, TRAILER & PLAY)
@@ -613,18 +711,33 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
                   </p>
                 )}
 
-                <div className="mt-2.5 space-y-1 font-tv-mono text-xs text-muted">
+                <div className="mt-2.5 space-y-1.5 font-tv-mono text-xs text-muted">
                   {detailMeta?.director && (
-                    <div>
-                      Direção: <span className="text-paper/90">{detailMeta.director}</span>
+                    <div className="flex items-center flex-wrap space-x-1.5">
+                      <span>Direção:</span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectPerson?.(detailMeta.director!)}
+                        className="text-paper/90 hover:text-volt underline underline-offset-2 cursor-pointer"
+                      >
+                        {detailMeta.director}
+                      </button>
                     </div>
                   )}
                   {detailMeta?.cast && detailMeta.cast.length > 0 && (
-                    <div className="truncate">
-                      Elenco:{' '}
-                      <span className="text-paper/85">
-                        {detailMeta.cast.map((c) => c.name).join(', ')}
-                      </span>
+                    <div className="flex items-center flex-wrap">
+                      <span className="mr-1.5">Elenco:</span>
+                      {detailMeta.cast.map((c, idx) => (
+                        <button
+                          key={c.name}
+                          type="button"
+                          onClick={() => onSelectPerson?.(c.name)}
+                          className="mr-1.5 mb-1 px-2 py-0.5 bg-white/5 border border-white/10 hover:border-volt text-paper/90 hover:text-volt text-[11px] cursor-pointer"
+                        >
+                          {c.name}
+                          {idx < 0 ? '' : ''}
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -683,6 +796,30 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
                 >
                   {isFav ? '✓ In My List' : '+ My List'}
                 </BrutalButton>
+
+                {detailMeta?.trailerKey && onOpenTrailer && (
+                  <BrutalButton
+                    focusId="movie-detail-trailer"
+                    scope={scope}
+                    variant="dark"
+                    onPress={() => onOpenTrailer(displayTitle, detailMeta.trailerKey!)}
+                    className="px-5 py-3 text-sm"
+                  >
+                    🎬 Trailer
+                  </BrutalButton>
+                )}
+
+                {onCastToTv && (
+                  <BrutalButton
+                    focusId="movie-detail-cast"
+                    scope={scope}
+                    variant="dark"
+                    onPress={() => onCastToTv(selectedMovie)}
+                    className="px-5 py-3 text-sm"
+                  >
+                    📺 Play on TV
+                  </BrutalButton>
+                )}
               </div>
             </div>
           </div>

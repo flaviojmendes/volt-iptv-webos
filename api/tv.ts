@@ -13,6 +13,23 @@ export interface SyncedPlaylistEntry {
   createdAt: number;
 }
 
+export interface RemoteCastCommand {
+  id: string;
+  action: 'play' | 'play_pause' | 'ch_up' | 'ch_down' | 'mute' | 'navigate';
+  channelId?: string;
+  url?: string;
+  name?: string;
+  kind?: 'live' | 'movie' | 'series';
+  view?: string;
+  createdAt: number;
+}
+
+export interface CloudUserSync {
+  favorites: string[];
+  watchProgress: any[];
+  updatedAt: number;
+}
+
 export interface TvDeviceRecord {
   code: string;
   label: string;
@@ -20,6 +37,8 @@ export interface TvDeviceRecord {
   tvLastSeenAt: number | null;
   updatedAt: number;
   playlists: SyncedPlaylistEntry[];
+  pendingCommand?: RemoteCastCommand | null;
+  userSync?: CloudUserSync | null;
 }
 
 const CACHE_TTL_SECONDS = 86_400; // 24h fallback TTL when Upstash Redis is not yet connected
@@ -180,7 +199,7 @@ export async function POST(request: Request): Promise<Response> {
 
     const body = JSON.parse(raw) as {
       code?: string;
-      action?: 'add_playlist' | 'rename';
+      action?: 'add_playlist' | 'rename' | 'remote_command' | 'ack_command' | 'sync_state';
       label?: string;
       type?: 'm3u_url' | 'm3u_text' | 'xtream';
       name?: string;
@@ -189,6 +208,10 @@ export async function POST(request: Request): Promise<Response> {
       serverUrl?: string;
       username?: string;
       password?: string;
+      command?: Omit<RemoteCastCommand, 'id' | 'createdAt'>;
+      commandId?: string;
+      favorites?: string[];
+      watchProgress?: any[];
     };
 
     const code = sanitizeCode(body.code);
@@ -198,6 +221,67 @@ export async function POST(request: Request): Promise<Response> {
 
     const existing = (await readDevice(code)) || defaultRecord(code);
     const now = Date.now();
+
+    if (body.action === 'remote_command') {
+      const cmd = body.command;
+      if (!cmd || !cmd.action) {
+        return jsonResponse({ error: 'Missing remote command action' }, 400);
+      }
+      const nextCmd: RemoteCastCommand = {
+        id: `cmd-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        action: cmd.action,
+        channelId: cmd.channelId?.slice(0, 120),
+        url: cmd.url?.slice(0, 1024),
+        name: cmd.name?.slice(0, 160),
+        kind: cmd.kind,
+        view: cmd.view?.slice(0, 32),
+        createdAt: now,
+      };
+      const updated: TvDeviceRecord = {
+        ...existing,
+        pendingCommand: nextCmd,
+        updatedAt: now,
+      };
+      await writeDevice(updated);
+      safeMetric('volt.tv.remote_command', 1, { action: nextCmd.action });
+      return jsonResponse({ storageMode: getStorageMode(), device: updated, command: nextCmd });
+    }
+
+    if (body.action === 'ack_command') {
+      const clear =
+        !body.commandId || !existing.pendingCommand || existing.pendingCommand.id === body.commandId;
+      if (clear && existing.pendingCommand) {
+        const updated: TvDeviceRecord = {
+          ...existing,
+          pendingCommand: null,
+          tvLastSeenAt: now,
+        };
+        await writeDevice(updated);
+        return jsonResponse({ storageMode: getStorageMode(), device: updated });
+      }
+      return jsonResponse({ storageMode: getStorageMode(), device: existing });
+    }
+
+    if (body.action === 'sync_state') {
+      const favs = Array.isArray(body.favorites)
+        ? body.favorites.filter((x) => typeof x === 'string').slice(0, 300)
+        : existing.userSync?.favorites || [];
+      const prog = Array.isArray(body.watchProgress)
+        ? body.watchProgress.slice(0, 80)
+        : existing.userSync?.watchProgress || [];
+      const updated: TvDeviceRecord = {
+        ...existing,
+        userSync: {
+          favorites: favs,
+          watchProgress: prog,
+          updatedAt: now,
+        },
+        updatedAt: now,
+      };
+      await writeDevice(updated);
+      safeMetric('volt.tv.sync_state', 1, { storage: getStorageMode() });
+      return jsonResponse({ storageMode: getStorageMode(), device: updated });
+    }
 
     if (body.action === 'rename') {
       const nextLabel = (body.label || '').trim().slice(0, 48);

@@ -3,10 +3,12 @@ import { Channel, SeriesEpisode, SeriesShow, WatchProgressEntry } from '../types
 import { GroupSummary, normalizeText } from '../utils/catalog';
 import { formatPlaybackTime, formatTimeLeft } from '../storage/db';
 import {
+  cleanSearchTitle,
   fetchSeasonMetadata,
   fetchTitleMetadata,
   SeasonEpisodeMeta,
   TitleMetadata,
+  TrendingCatalogData,
 } from '../services/metadata';
 import { BrutalButton } from '../components/BrutalUI';
 import { TrailerPreview } from '../components/TrailerPreview';
@@ -20,10 +22,14 @@ interface SeriesViewProps {
   selectedShow: SeriesShow | null;
   favoritesSet: Set<string>;
   watchProgress: WatchProgressEntry[];
+  trendingData?: TrendingCatalogData | null;
   onSelectShow: (show: SeriesShow | null) => void;
   onPlayEpisode: (episodeChannel: Channel) => void;
   onStartOverEpisode: (episodeChannel: Channel) => void;
   onToggleFavorite: (channel: Channel) => void;
+  onSelectPerson?: (name: string) => void;
+  onOpenTrailer?: (title: string, youtubeKey: string) => void;
+  onCastToTv?: (episodeChannel: Channel) => void;
   scope?: string;
 }
 
@@ -222,10 +228,14 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   selectedShow,
   favoritesSet,
   watchProgress,
+  trendingData = null,
   onSelectShow,
   onPlayEpisode,
   onStartOverEpisode,
   onToggleFavorite,
+  onSelectPerson,
+  onOpenTrailer,
+  onCastToTv,
   scope = 'root',
 }) => {
   const { setFocus } = useSpatialNavigation();
@@ -454,6 +464,42 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     return catalogItems.filter((item) => favoritesSet.has(item.favoriteId));
   }, [catalogItems, favoritesSet]);
 
+  const { trendingSeriesItems, topRatedSeriesItems } = useMemo(() => {
+    if (!trendingData || catalogItems.length === 0) {
+      return { trendingSeriesItems: [] as CatalogItem[], topRatedSeriesItems: [] as CatalogItem[] };
+    }
+    const buildMap = (arr: Array<{ title: string; originalTitle?: string; rating?: number }>) => {
+      const m = new Map<string, number | undefined>();
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i].title) m.set(normalizeText(arr[i].title), arr[i].rating);
+        if (arr[i].originalTitle) m.set(normalizeText(arr[i].originalTitle!), arr[i].rating);
+      }
+      return m;
+    };
+    const tMap = buildMap(trendingData.series);
+    const rMap = buildMap(trendingData.topRatedSeries);
+    const tList: CatalogItem[] = [];
+    const rList: CatalogItem[] = [];
+    const seenT = new Set<string>();
+    const seenR = new Set<string>();
+
+    for (let i = 0; i < catalogItems.length; i++) {
+      const item = catalogItems[i];
+      const norm = normalizeText(cleanSearchTitle(item.title));
+      if (tList.length < 24 && tMap.has(norm) && !seenT.has(norm)) {
+        seenT.add(norm);
+        const rt = tMap.get(norm);
+        tList.push({ ...item, badge: rt ? `★ ${rt.toFixed(1)} TRENDING` : 'TRENDING' });
+      }
+      if (rList.length < 24 && rMap.has(norm) && !seenR.has(norm)) {
+        seenR.add(norm);
+        const rt = rMap.get(norm);
+        rList.push({ ...item, badge: rt ? `★ ${rt.toFixed(1)} TOP` : 'TOP RATED' });
+      }
+    }
+    return { trendingSeriesItems: tList, topRatedSeriesItems: rList };
+  }, [trendingData, catalogItems]);
+
   const rails = useMemo<CatalogRail[]>(() => {
     const list: CatalogRail[] = [];
 
@@ -474,6 +520,24 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
         totalCount: favoriteItems.length,
         items: favoriteItems.slice(0, RAIL_ITEM_CAP),
         seeAllGenreId: 'FAVORITES',
+      });
+    }
+
+    if (trendingSeriesItems.length >= 3) {
+      list.push({
+        id: 'series-rail-tmdb-trending',
+        title: 'Trending Series (TMDB)',
+        totalCount: trendingSeriesItems.length,
+        items: trendingSeriesItems,
+      });
+    }
+
+    if (topRatedSeriesItems.length >= 3) {
+      list.push({
+        id: 'series-rail-tmdb-toprated',
+        title: 'Top Rated Series (TMDB)',
+        totalCount: topRatedSeriesItems.length,
+        items: topRatedSeriesItems,
       });
     }
 
@@ -510,7 +574,16 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     }
 
     return list;
-  }, [continueWatchingItems, favoriteItems, newSeries, multiSeasonShows, groups, itemsByGroupKey]);
+  }, [
+    continueWatchingItems,
+    favoriteItems,
+    trendingSeriesItems,
+    topRatedSeriesItems,
+    newSeries,
+    multiSeasonShows,
+    groups,
+    itemsByGroupKey,
+  ]);
 
   const getItemsForGenre = useCallback(
     (genreId: string): CatalogItem[] => {
@@ -673,11 +746,18 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
             )}
 
             {showMeta?.cast && showMeta.cast.length > 0 && (
-              <div className="mt-2 font-tv-mono text-xs text-muted truncate max-w-2xl">
-                Elenco:{' '}
-                <span className="text-paper/85">
-                  {showMeta.cast.map((c) => c.name).join(', ')}
-                </span>
+              <div className="mt-2 flex items-center flex-wrap font-tv-mono text-xs text-muted max-w-2xl">
+                <span className="mr-1.5">Elenco:</span>
+                {showMeta.cast.map((c) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => onSelectPerson?.(c.name)}
+                    className="mr-1.5 mb-1 px-2 py-0.5 bg-white/5 border border-white/10 hover:border-volt text-paper/90 hover:text-volt text-[11px] cursor-pointer"
+                  >
+                    {c.name}
+                  </button>
+                ))}
               </div>
             )}
 
@@ -730,6 +810,28 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
               >
                 {isFav ? '✓ In My List' : '+ My List'}
               </BrutalButton>
+              {showMeta?.trailerKey && onOpenTrailer && (
+                <BrutalButton
+                  focusId="series-trailer-btn"
+                  scope={scope}
+                  variant="dark"
+                  onPress={() => onOpenTrailer(showMeta.title || selectedShow.title, showMeta.trailerKey!)}
+                  className="px-4 py-2.5 sm:py-3 text-sm"
+                >
+                  🎬 Trailer
+                </BrutalButton>
+              )}
+              {onCastToTv && (
+                <BrutalButton
+                  focusId="series-cast-btn"
+                  scope={scope}
+                  variant="dark"
+                  onPress={() => onCastToTv(primaryChannel)}
+                  className="px-4 py-2.5 sm:py-3 text-sm"
+                >
+                  📺 Play on TV
+                </BrutalButton>
+              )}
             </div>
           </div>
         </div>

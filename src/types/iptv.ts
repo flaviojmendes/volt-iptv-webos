@@ -1,7 +1,36 @@
 export type StreamFormat = 'hls' | 'ts' | 'mp4' | 'unknown';
 export type ContentKind = 'live' | 'movie' | 'series';
 export type AspectRatioMode = '16:9' | 'fill' | '4:3' | 'original';
-export type AppView = 'onboarding' | 'live' | 'movies' | 'series' | 'epg' | 'search';
+export type AppView = 'home' | 'onboarding' | 'live' | 'movies' | 'series' | 'epg' | 'search';
+
+export interface SubtitleStyle {
+  size: 'sm' | 'md' | 'lg';
+  bgOpacity: 'none' | 'half' | 'solid';
+  color: 'white' | 'yellow';
+}
+
+export interface ChannelVariant {
+  label: string;
+  rank: number;
+  channel: Channel;
+}
+
+export interface RemoteCastCommand {
+  id: string;
+  action: 'play' | 'play_pause' | 'ch_up' | 'ch_down' | 'mute' | 'navigate';
+  channelId?: string;
+  url?: string;
+  name?: string;
+  kind?: ContentKind;
+  view?: AppView;
+  createdAt: number;
+}
+
+export interface CloudUserSync {
+  favorites: string[];
+  watchProgress: WatchProgressEntry[];
+  updatedAt: number;
+}
 
 export interface Channel {
   id: string;
@@ -117,6 +146,14 @@ export interface AppSettings {
   aspectRatio: AspectRatioMode;
   activePlaylistId: string | null;
   lastChannelId: string | null;
+  preferredAudioLang?: string | null;
+  preferredSubtitleLang?: string | null;
+  subtitleStyle?: SubtitleStyle;
+  dedupeLiveChannels?: boolean;
+  hiddenGroups?: string[];
+  parentalPin?: string | null;
+  lockedGroups?: string[];
+  epgXmlUrl?: string | null;
 }
 
 export interface XtreamCredentials {

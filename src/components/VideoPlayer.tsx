@@ -29,10 +29,14 @@ interface VideoPlayerProps {
   compact?: boolean;
   /** Saved VOD timestamp (seconds) to automatically resume from on loadedmetadata */
   initialPositionSec?: number;
+  preferredAudioLang?: string | null;
+  preferredSubtitleLang?: string | null;
   onStatusChange?: (status: PlaybackStatus, retryAttempt: number, maxRetries: number, errMsg?: string) => void;
   onTelemetryChange?: (telemetry: StreamTelemetry) => void;
   onTracksChange?: (audio: PlayerTrack[], subtitles: PlayerTrack[]) => void;
   onProgressSave?: (channel: Channel, positionSec: number, durationSec: number) => void;
+  onTimeTick?: (positionSec: number, durationSec: number) => void;
+  onAutoFallbackNeeded?: (failedChannel: Channel) => boolean;
   onResumed?: (positionSec: number) => void;
   onRetryButtonClick?: () => void;
 }
@@ -63,10 +67,14 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       muted = false,
       compact = false,
       initialPositionSec = 0,
+      preferredAudioLang = null,
+      preferredSubtitleLang = null,
       onStatusChange,
       onTelemetryChange,
       onTracksChange,
       onProgressSave,
+      onTimeTick,
+      onAutoFallbackNeeded,
       onResumed,
     },
     ref
@@ -90,6 +98,8 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       onTelemetryChange,
       onTracksChange,
       onProgressSave,
+      onTimeTick,
+      onAutoFallbackNeeded,
       onResumed,
     });
     callbacksRef.current = {
@@ -97,10 +107,15 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       onTelemetryChange,
       onTracksChange,
       onProgressSave,
+      onTimeTick,
+      onAutoFallbackNeeded,
       onResumed,
     };
     const initialPosRef = useRef<number>(initialPositionSec);
     initialPosRef.current = initialPositionSec;
+    const prefLangsRef = useRef({ audio: preferredAudioLang, sub: preferredSubtitleLang });
+    prefLangsRef.current = { audio: preferredAudioLang, sub: preferredSubtitleLang };
+    const appliedPrefsForChannelRef = useRef<string | null>(null);
 
     const updateStatus = useCallback((next: PlaybackStatus, attempt = 0, msg = '') => {
       setStatus(next);
@@ -235,8 +250,66 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         }
       }
 
+      // Auto-apply saved Audio & Subtitle language preferences once per channel load
+      const chKey = channel?.id || '';
+      if (chKey && appliedPrefsForChannelRef.current !== chKey) {
+        const prefAud = prefLangsRef.current.audio?.toLowerCase();
+        const prefSub = prefLangsRef.current.sub?.toLowerCase();
+        let didApply = false;
+
+        if (prefAud && audioTracks.length > 1) {
+          const matchAud = audioTracks.find(
+            (t) =>
+              (t.lang && t.lang.toLowerCase().startsWith(prefAud)) ||
+              t.label.toLowerCase().includes(prefAud)
+          );
+          if (matchAud && !matchAud.active) {
+            if (hls && hls.audioTracks.length > matchAud.id) {
+              hls.audioTrack = matchAud.id;
+              audioTracks.forEach((t) => (t.active = t.id === matchAud.id));
+              didApply = true;
+            } else if (video && (video as any).audioTracks) {
+              const ats = (video as any).audioTracks;
+              for (let i = 0; i < ats.length; i++) ats[i].enabled = i === matchAud.id;
+              audioTracks.forEach((t) => (t.active = t.id === matchAud.id));
+              didApply = true;
+            }
+          }
+        }
+
+        if (prefSub && subtitleTracks.length > 1) {
+          const matchSub =
+            prefSub === 'off'
+              ? subtitleTracks.find((t) => t.id === -1)
+              : subtitleTracks.find(
+                  (t) =>
+                    t.id >= 0 &&
+                    ((t.lang && t.lang.toLowerCase().startsWith(prefSub)) ||
+                      t.label.toLowerCase().includes(prefSub))
+                );
+          if (matchSub && !matchSub.active) {
+            if (hls && hls.subtitleTracks.length > 0) {
+              hls.subtitleTrack = matchSub.id;
+              subtitleTracks.forEach((t) => (t.active = t.id === matchSub.id));
+              didApply = true;
+            } else if (video && video.textTracks) {
+              const tts = video.textTracks;
+              for (let i = 0; i < tts.length; i++) {
+                tts[i].mode = i === matchSub.id ? 'showing' : 'hidden';
+              }
+              subtitleTracks.forEach((t) => (t.active = t.id === matchSub.id));
+              didApply = true;
+            }
+          }
+        }
+
+        if (didApply || audioTracks.length > 1 || subtitleTracks.length > 1) {
+          appliedPrefsForChannelRef.current = chKey;
+        }
+      }
+
       callbacksRef.current.onTracksChange?.(audioTracks, subtitleTracks);
-    }, []);
+    }, [channel?.id]);
 
     const scheduleRecovery = useCallback(
       (reason: string) => {
@@ -245,6 +318,10 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
         if (nextAttempt > MAX_RETRIES) {
           retryCountRef.current = MAX_RETRIES;
           destroyHls();
+          // Attempt seamless automatic quality fallback to an alternate live feed before showing Offline
+          if (channel && callbacksRef.current.onAutoFallbackNeeded?.(channel)) {
+            return;
+          }
           updateStatus('error', MAX_RETRIES, reason);
           return;
         }
@@ -332,6 +409,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       let cancelled = false;
       let hasResumed = false;
       let lastSavedAtMs = 0;
+      let lastTickAtMs = 0;
       const isVod = channel.kind === 'movie' || channel.kind === 'series';
 
       const flushProgress = (force = false) => {
@@ -388,6 +466,14 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       const onTimeUpdate = () => {
         if (!cancelled && isVod) {
           flushProgress(false);
+          if (callbacksRef.current.onTimeTick) {
+            const now = Date.now();
+            if (now - lastTickAtMs >= 1000) {
+              lastTickAtMs = now;
+              const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+              callbacksRef.current.onTimeTick(video.currentTime || 0, dur);
+            }
+          }
         }
       };
 

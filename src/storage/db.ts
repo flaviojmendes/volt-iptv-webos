@@ -56,6 +56,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
   aspectRatio: '16:9',
   activePlaylistId: null,
   lastChannelId: null,
+  preferredAudioLang: null,
+  preferredSubtitleLang: null,
+  subtitleStyle: {
+    size: 'md',
+    bgOpacity: 'half',
+    color: 'white',
+  },
+  dedupeLiveChannels: true,
+  hiddenGroups: [],
+  parentalPin: null,
+  lockedGroups: ['adult'],
+  epgXmlUrl: null,
 };
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -233,6 +245,32 @@ export async function loadPlaylistChannels(playlistId: string): Promise<Channel[
   });
 }
 
+export async function savePlaylistEpg(
+  playlistId: string,
+  epgMap: Record<string, EpgProgram[]>
+): Promise<void> {
+  if (fallbackEpgPlaylistId === playlistId) {
+    fallbackEpg = epgMap;
+  }
+  const db = await openDB();
+  if (!db) {
+    fallbackEpgPlaylistId = playlistId;
+    fallbackEpg = epgMap;
+    return;
+  }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_EPG, 'readwrite');
+      tx.objectStore(STORE_EPG).put(epgMap, playlistId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function loadPlaylistEpg(
   playlistId: string
 ): Promise<Record<string, EpgProgram[]>> {
@@ -382,6 +420,15 @@ export function upsertWatchProgress(entry: WatchProgressEntry): WatchProgressEnt
     // Ignore storage quota errors
   }
   return next;
+}
+
+export function saveWatchProgressList(list: WatchProgressEntry[]): void {
+  try {
+    const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100);
+    localStorage.setItem(LS_PROGRESS, JSON.stringify(sorted));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export function clearWatchProgressForChannel(channelId: string, url?: string): WatchProgressEntry[] {

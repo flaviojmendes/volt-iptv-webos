@@ -6,6 +6,12 @@ export interface CastMember {
   profileUrl?: string;
 }
 
+export interface RecommendedTitleRef {
+  title: string;
+  originalTitle?: string;
+  year?: string;
+}
+
 export interface TitleMetadata {
   source?: 'tmdb' | 'itunes' | 'wikipedia';
   tmdbId?: number;
@@ -26,6 +32,37 @@ export interface TitleMetadata {
   posterUrl?: string;
   artworkUrl?: string;
   releaseYear?: string;
+  trailerKey?: string;
+  trailerUrl?: string;
+  recommendations?: RecommendedTitleRef[];
+}
+
+export interface TrendingTitleItem {
+  title: string;
+  originalTitle?: string;
+  rating?: number;
+}
+
+export interface TrendingCatalogData {
+  movies: TrendingTitleItem[];
+  series: TrendingTitleItem[];
+  topRatedMovies: TrendingTitleItem[];
+  topRatedSeries: TrendingTitleItem[];
+}
+
+export interface PersonCreditsData {
+  person: {
+    id: number;
+    name: string;
+    department?: string;
+    profileUrl?: string;
+  } | null;
+  titles: Array<{
+    title: string;
+    originalTitle?: string;
+    mediaType: 'movie' | 'tv';
+    year?: string;
+  }>;
 }
 
 export interface SeasonEpisodeMeta {
@@ -268,4 +305,49 @@ export async function fetchSeasonMetadata(
   }
   seasonCache.set(cacheKey, map);
   return map;
+}
+
+let trendingCache: TrendingCatalogData | null = null;
+let trendingPromise: Promise<TrendingCatalogData | null> | null = null;
+
+export async function fetchTrendingTitles(): Promise<TrendingCatalogData | null> {
+  if (trendingCache) return trendingCache;
+  if (trendingPromise) return trendingPromise;
+  const baseUrl = getCompanionBaseUrl();
+  trendingPromise = fetchJsonWithTimeout(`${baseUrl}/api/metadata?kind=trending`, 5500)
+    .then((data) => {
+      if (data?.configured && data?.trending) {
+        trendingCache = data.trending as TrendingCatalogData;
+        return trendingCache;
+      }
+      return null;
+    })
+    .finally(() => {
+      trendingPromise = null;
+    });
+  return trendingPromise;
+}
+
+const personCache = new Map<string, PersonCreditsData>();
+
+export async function fetchPersonCredits(name: string): Promise<PersonCreditsData> {
+  const clean = name.trim();
+  const key = clean.toLowerCase();
+  if (personCache.has(key)) return personCache.get(key)!;
+
+  const baseUrl = getCompanionBaseUrl();
+  const data = await fetchJsonWithTimeout(
+    `${baseUrl}/api/metadata?kind=person&name=${encodeURIComponent(clean)}`,
+    6000
+  );
+  const res: PersonCreditsData = {
+    person: data?.person || null,
+    titles: Array.isArray(data?.titles) ? data.titles : [],
+  };
+  if (personCache.size >= 40) {
+    const oldest = personCache.keys().next().value;
+    if (oldest) personCache.delete(oldest);
+  }
+  personCache.set(key, res);
+  return res;
 }

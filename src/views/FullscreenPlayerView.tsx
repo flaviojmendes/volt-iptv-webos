@@ -1,11 +1,30 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AspectRatioMode, Channel, EpgProgram, PlayerTrack, StreamTelemetry } from '../types/iptv';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AspectRatioMode,
+  Channel,
+  ChannelVariant,
+  EpgProgram,
+  PlayerTrack,
+  StreamTelemetry,
+} from '../types/iptv';
 import { getChannelNowNext } from '../utils/epg';
 import { BrutalButton, ChannelLogoBadge, formatClockTime } from '../components/BrutalUI';
 import { LiveClock } from '../components/Overlays';
 import { formatPlaybackTime } from '../storage/db';
 import { PlaybackStatus, VideoPlayer, VideoPlayerHandle } from '../components/VideoPlayer';
 import { useSpatialNavigation } from '../navigation/SpatialNavigation';
+
+export interface NextEpisodeInfo {
+  channel: Channel;
+  episodeLabel: string;
+  title: string;
+  stillUrl?: string;
+  synopsis?: string;
+}
+
+export type SleepTimerMode = 'off' | '15m' | '30m' | '60m' | 'end_of_ep';
+
+const SLEEP_CYCLE: SleepTimerMode[] = ['off', '15m', '30m', '60m', 'end_of_ep'];
 
 interface FullscreenPlayerViewProps {
   channel: Channel;
@@ -16,6 +35,16 @@ interface FullscreenPlayerViewProps {
   osdVisible: boolean;
   playerRef: React.RefObject<VideoPlayerHandle>;
   initialPositionSec?: number;
+  preferredAudioLang?: string | null;
+  preferredSubtitleLang?: string | null;
+  variants?: ChannelVariant[];
+  hasPreviousChannel?: boolean;
+  nextEpisode?: NextEpisodeInfo | null;
+  onSwitchVariant?: (variantChannel: Channel) => void;
+  onAutoFallbackNeeded?: (failedChannel: Channel) => boolean;
+  onPreviousChannel?: () => void;
+  onPlayNextEpisode?: (nextChannel: Channel) => void;
+  onMinimizeToMiniPlayer?: () => void;
   onProgressSave?: (channel: Channel, positionSec: number, durationSec: number) => void;
   onResumed?: (positionSec: number) => void;
   onToggleFavorite: () => void;
@@ -26,8 +55,11 @@ interface FullscreenPlayerViewProps {
   onChannelStep: (delta: 1 | -1) => void;
   onTelemetryChange: (t: StreamTelemetry) => void;
   onTracksChange: (a: PlayerTrack[], s: PlayerTrack[]) => void;
+  onSleepTriggered?: () => void;
   scope?: string;
 }
+
+const OLED_SCREENSAVER_DELAY_MS = 5 * 60 * 1000; // 5 minutes paused -> pure black OLED saver
 
 export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   channel,
@@ -38,6 +70,16 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   osdVisible,
   playerRef,
   initialPositionSec = 0,
+  preferredAudioLang = null,
+  preferredSubtitleLang = null,
+  variants = [],
+  hasPreviousChannel = false,
+  nextEpisode = null,
+  onSwitchVariant,
+  onAutoFallbackNeeded,
+  onPreviousChannel,
+  onPlayNextEpisode,
+  onMinimizeToMiniPlayer,
   onProgressSave,
   onResumed,
   onToggleFavorite,
@@ -48,6 +90,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   onChannelStep,
   onTelemetryChange,
   onTracksChange,
+  onSleepTriggered,
   scope = 'fullscreen',
 }) => {
   const { setFocus } = useSpatialNavigation();
@@ -57,6 +100,21 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
     pos: initialPositionSec,
     dur: 0,
   });
+
+  // Next Episode Auto-Play Overlay (Binge Mode)
+  const [nextEpDismissed, setNextEpDismissed] = useState<boolean>(false);
+  const [nextEpVisible, setNextEpVisible] = useState<boolean>(false);
+  const [nextEpCountdown, setNextEpCountdown] = useState<number>(10);
+
+  // Sleep Timer State
+  const [sleepMode, setSleepMode] = useState<SleepTimerMode>('off');
+  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
+  const [sleepMinsLeft, setSleepMinsLeft] = useState<number>(0);
+
+  // OLED Burn-In Guard Screensaver when paused for 5+ min
+  const [oledSaverActive, setOledSaverActive] = useState<boolean>(false);
+  const oledTimerRef = useRef<number | null>(null);
+
   const isVod = channel.kind === 'movie' || channel.kind === 'series';
   const [telemetry, setTelemetry] = useState<StreamTelemetry>({
     protocol: channel.format === 'mp4' ? 'MP4' : 'HLS',
@@ -71,6 +129,15 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   const epg = useMemo(() => getChannelNowNext(channel, epgMap, nowMs), [channel, epgMap, nowMs]);
   const prevOsdRef = useRef(osdVisible);
 
+  // Reset per-episode overlays when active channel changes
+  useEffect(() => {
+    setNextEpDismissed(false);
+    setNextEpVisible(false);
+    setNextEpCountdown(10);
+    setOledSaverActive(false);
+    setVodPos({ pos: initialPositionSec, dur: 0 });
+  }, [channel.id, initialPositionSec]);
+
   useEffect(() => {
     if (osdVisible && !prevOsdRef.current) {
       window.setTimeout(() => setFocus('osd-btn-channels', { scroll: false }), 30);
@@ -82,10 +149,143 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
     window.setTimeout(() => setFocus('osd-btn-channels', { scroll: false }), 50);
   }, [setFocus]);
 
+  // Trigger Next Episode Auto-Play in final 25s or when episode ends
+  const handleTimeTick = useCallback(
+    (pos: number, dur: number) => {
+      setVodPos({ pos, dur });
+      if (
+        channel.kind === 'series' &&
+        nextEpisode &&
+        !nextEpDismissed &&
+        !nextEpVisible &&
+        dur > 90 &&
+        dur - pos <= 25 &&
+        sleepMode !== 'end_of_ep'
+      ) {
+        setNextEpVisible(true);
+        setNextEpCountdown(10);
+      }
+    },
+    [channel.kind, nextEpisode, nextEpDismissed, nextEpVisible, sleepMode]
+  );
+
+  // Handle episode ended -> either trigger Sleep Timer (end_of_ep) or show Next Episode immediately
+  useEffect(() => {
+    if (status !== 'ended') return;
+    if (sleepMode === 'end_of_ep') {
+      setSleepMode('off');
+      setSleepEndsAt(null);
+      onSleepTriggered?.();
+      return;
+    }
+    if (channel.kind === 'series' && nextEpisode && !nextEpDismissed) {
+      setNextEpVisible(true);
+      setNextEpCountdown(8);
+    }
+  }, [status, sleepMode, channel.kind, nextEpisode, nextEpDismissed, onSleepTriggered]);
+
+  // Next Episode 1-second countdown
+  useEffect(() => {
+    if (!nextEpVisible || !nextEpisode || nextEpDismissed) return;
+    window.setTimeout(() => setFocus('next-ep-play-now', { scroll: false }), 40);
+    const id = window.setInterval(() => {
+      setNextEpCountdown((sec) => {
+        if (sec <= 1) {
+          window.clearInterval(id);
+          onPlayNextEpisode?.(nextEpisode.channel);
+          return 0;
+        }
+        return sec - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [nextEpVisible, nextEpisode, nextEpDismissed, onPlayNextEpisode, setFocus]);
+
+  // Sleep Timer countdown ticker
+  useEffect(() => {
+    if (!sleepEndsAt) {
+      setSleepMinsLeft(0);
+      return;
+    }
+    const update = () => {
+      const remMs = sleepEndsAt - Date.now();
+      if (remMs <= 0) {
+        setSleepMode('off');
+        setSleepEndsAt(null);
+        setSleepMinsLeft(0);
+        playerRef.current?.togglePlayPause();
+        onSleepTriggered?.();
+        return;
+      }
+      setSleepMinsLeft(Math.max(1, Math.ceil(remMs / 60_000)));
+    };
+    update();
+    const id = window.setInterval(update, 15_000);
+    return () => window.clearInterval(id);
+  }, [sleepEndsAt, onSleepTriggered, playerRef]);
+
+  const handleCycleSleepTimer = () => {
+    const idx = SLEEP_CYCLE.indexOf(sleepMode);
+    let next = SLEEP_CYCLE[(idx + 1) % SLEEP_CYCLE.length];
+    if (next === 'end_of_ep' && !isVod) next = 'off';
+    setSleepMode(next);
+    if (next === '15m') setSleepEndsAt(Date.now() + 15 * 60_000);
+    else if (next === '30m') setSleepEndsAt(Date.now() + 30 * 60_000);
+    else if (next === '60m') setSleepEndsAt(Date.now() + 60 * 60_000);
+    else setSleepEndsAt(null);
+  };
+
+  // OLED Burn-In Guard: arm 5-minute pause timer
+  useEffect(() => {
+    if (oledTimerRef.current !== null) {
+      window.clearTimeout(oledTimerRef.current);
+      oledTimerRef.current = null;
+    }
+    if (status === 'paused') {
+      oledTimerRef.current = window.setTimeout(() => {
+        setOledSaverActive(true);
+      }, OLED_SCREENSAVER_DELAY_MS);
+    } else {
+      setOledSaverActive(false);
+    }
+    return () => {
+      if (oledTimerRef.current !== null) window.clearTimeout(oledTimerRef.current);
+    };
+  }, [status]);
+
+  // Wake OLED screensaver immediately on any user interaction
+  useEffect(() => {
+    if (!oledSaverActive) return;
+    const wake = () => setOledSaverActive(false);
+    window.addEventListener('keydown', wake, { capture: true });
+    window.addEventListener('pointerdown', wake, { capture: true });
+    return () => {
+      window.removeEventListener('keydown', wake, { capture: true });
+      window.removeEventListener('pointerdown', wake, { capture: true });
+    };
+  }, [oledSaverActive]);
+
   const handleTelemetry = (t: StreamTelemetry) => {
     setTelemetry(t);
     onTelemetryChange(t);
   };
+
+  const currentVariantIdx = variants.findIndex((v) => v.channel.id === channel.id);
+  const currentVariantLabel =
+    currentVariantIdx >= 0 ? variants[currentVariantIdx].label : channel.resolution || 'HD';
+
+  const handleCycleQualityVariant = () => {
+    if (variants.length < 2 || !onSwitchVariant) return;
+    const nextIdx = (Math.max(0, currentVariantIdx) + 1) % variants.length;
+    onSwitchVariant(variants[nextIdx].channel);
+  };
+
+  const sleepLabel =
+    sleepMode === 'off'
+      ? 'Sleep: Off'
+      : sleepMode === 'end_of_ep'
+      ? '🌙 End of Ep'
+      : `🌙 ${sleepMinsLeft || parseInt(sleepMode, 10)}m`;
 
   return (
     <div className="fixed inset-0 z-30 bg-black overflow-hidden">
@@ -97,6 +297,8 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
           aspectRatio={aspectRatio}
           muted={false}
           initialPositionSec={initialPositionSec}
+          preferredAudioLang={preferredAudioLang}
+          preferredSubtitleLang={preferredSubtitleLang}
           onStatusChange={(st) => setStatus(st)}
           onTelemetryChange={handleTelemetry}
           onTracksChange={onTracksChange}
@@ -104,9 +306,87 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
             setVodPos({ pos, dur });
             onProgressSave?.(ch, pos, dur);
           }}
+          onTimeTick={handleTimeTick}
+          onAutoFallbackNeeded={onAutoFallbackNeeded}
           onResumed={onResumed}
         />
       </div>
+
+      {/* OLED BURN-IN GUARD SCREENSAVER (pitch-black drifting clock after 5m paused) */}
+      {oledSaverActive && (
+        <div
+          onClick={() => setOledSaverActive(false)}
+          className="fixed inset-0 z-50 bg-black cursor-pointer select-none"
+        >
+          <div className="animate-oled-drift inline-block">
+            <div className="font-tv-mono text-5xl text-paper/35 tracking-wider">
+              <LiveClock />
+            </div>
+            <div className="font-tv-display text-sm text-muted/45 mt-2 max-w-xs truncate">
+              Paused · {channel.name}
+            </div>
+            <div className="font-tv-mono text-[10px] text-[#4A4A55] uppercase tracking-widest mt-1">
+              OLED Guard · Press any key to resume
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NETFLIX-STYLE NEXT EPISODE AUTO-PLAY CARD (BINGE MODE) */}
+      {nextEpVisible && nextEpisode && !nextEpDismissed && (
+        <div className="fixed bottom-28 right-5 lg:bottom-36 lg:right-9 z-50 w-[320px] sm:w-[380px] bg-[#0B0B0E]/95 border border-volt p-4 shadow-2xl">
+          <div className="flex items-center justify-between font-tv-mono text-[11px] text-volt uppercase tracking-widest mb-2.5">
+            <span>Up Next in {nextEpCountdown}s</span>
+            <span>{nextEpisode.episodeLabel}</span>
+          </div>
+
+          <div className="flex items-start space-x-3">
+            {nextEpisode.stillUrl && (
+              <div className="w-28 h-[64px] shrink-0 bg-[#141418] border border-[#26262E] overflow-hidden">
+                <img
+                  src={nextEpisode.stillUrl}
+                  alt={nextEpisode.title}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="font-tv-display text-sm sm:text-base text-paper leading-snug line-clamp-2">
+                {nextEpisode.title}
+              </div>
+              {nextEpisode.synopsis && (
+                <p className="text-[11px] text-muted mt-1 line-clamp-2 leading-relaxed">
+                  {nextEpisode.synopsis}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-3.5 flex items-center space-x-2">
+            <BrutalButton
+              focusId="next-ep-play-now"
+              scope={scope}
+              variant="volt"
+              onPress={() => onPlayNextEpisode?.(nextEpisode.channel)}
+              className="flex-1 py-2 text-xs justify-center"
+            >
+              ▶ Play Next Now
+            </BrutalButton>
+            <BrutalButton
+              focusId="next-ep-cancel"
+              scope={scope}
+              variant="dark"
+              onPress={() => {
+                setNextEpDismissed(true);
+                setNextEpVisible(false);
+              }}
+              className="px-4 py-2 text-xs justify-center"
+            >
+              Cancel
+            </BrutalButton>
+          </div>
+        </div>
+      )}
 
       {/* QUIET TOP STATUS STRIP (Auto-hides after 4s) */}
       <div
@@ -126,18 +406,26 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
             <div className="bg-[#09090B]/90 border border-[#232329] px-3 lg:px-4 py-1.5 lg:py-2 flex items-center space-x-2.5 font-tv-mono text-xs">
               <span className="flex items-center text-paper font-semibold">
                 <span className="w-2 h-2 bg-[#E11D48] inline-block mr-2 animate-hard-blink" />
-                {status === 'paused' ? 'PAUSED' : 'LIVE'}
+                {status === 'paused' ? 'PAUSED' : isVod ? 'VOD' : 'LIVE'}
               </span>
               <span className="hidden sm:inline text-[#3F3F4A]">|</span>
               <span className="hidden sm:inline text-muted">
                 {telemetry.protocol} · {telemetry.width}×{telemetry.height} · {telemetry.fps}fps
                 {telemetry.bitrateKbps > 0 ? ` · ${(telemetry.bitrateKbps / 1000).toFixed(1)} Mbps` : ''}
               </span>
+              {sleepMode !== 'off' && (
+                <>
+                  <span className="text-[#3F3F4A]">|</span>
+                  <span className="text-volt">{sleepLabel}</span>
+                </>
+              )}
             </div>
           </div>
 
           <div className="bg-[#09090B]/90 border border-[#232329] px-3 lg:px-4 py-1.5 lg:py-2 flex items-center space-x-4 font-tv-mono text-xs">
-            <span className="hidden lg:inline text-muted">CH ± Zap · BACK Guide</span>
+            <span className="hidden lg:inline text-muted">
+              CH ± Zap · L Prev CH · BACK Guide
+            </span>
             <LiveClock className="text-paper font-semibold text-xs lg:text-sm" />
           </div>
         </div>
@@ -273,9 +561,42 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                     playerRef.current?.replay();
                     setVodPos((p) => ({ ...p, pos: 0 }));
                   }}
-                  className="px-4 py-2 text-xs md:text-sm"
+                  className="px-3.5 py-2 text-xs md:text-sm"
                 >
-                  ↺ Start Over
+                  ↺ Restart
+                </BrutalButton>
+              )}
+              {!isVod && hasPreviousChannel && onPreviousChannel && (
+                <BrutalButton
+                  focusId="osd-btn-prev-ch"
+                  scope={scope}
+                  variant="default"
+                  onPress={onPreviousChannel}
+                  className="px-3.5 py-2 text-xs md:text-sm"
+                >
+                  ⇄ Prev CH
+                </BrutalButton>
+              )}
+              {!isVod && variants.length > 1 && onSwitchVariant && (
+                <BrutalButton
+                  focusId="osd-btn-quality"
+                  scope={scope}
+                  variant="default"
+                  onPress={handleCycleQualityVariant}
+                  className="px-3.5 py-2 text-xs md:text-sm"
+                >
+                  Feed · {currentVariantLabel} ({variants.length})
+                </BrutalButton>
+              )}
+              {!isVod && onMinimizeToMiniPlayer && (
+                <BrutalButton
+                  focusId="osd-btn-mini"
+                  scope={scope}
+                  variant="default"
+                  onPress={onMinimizeToMiniPlayer}
+                  className="px-3.5 py-2 text-xs md:text-sm"
+                >
+                  ▣ Mini
                 </BrutalButton>
               )}
               <BrutalButton
@@ -283,7 +604,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                 scope={scope}
                 variant="default"
                 onPress={onMinimizeToGuide}
-                className="px-4 py-2 text-xs md:text-sm"
+                className="px-3.5 py-2 text-xs md:text-sm"
               >
                 Channels
               </BrutalButton>
@@ -295,7 +616,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                   const nextMuted = playerRef.current?.toggleMute() ?? false;
                   setIsMuted(nextMuted);
                 }}
-                className="px-4 py-2 text-xs md:text-sm"
+                className="px-3.5 py-2 text-xs md:text-sm"
               >
                 {isMuted ? 'Muted' : 'Sound'}
               </BrutalButton>
@@ -304,7 +625,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                 scope={scope}
                 variant={isFavorite ? 'coral' : 'default'}
                 onPress={onToggleFavorite}
-                className="px-4 py-2 text-xs md:text-sm"
+                className="px-3.5 py-2 text-xs md:text-sm"
               >
                 {isFavorite ? '★ Saved' : '☆ Favorite'}
               </BrutalButton>
@@ -313,7 +634,7 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                 scope={scope}
                 variant="default"
                 onPress={onOpenEpg}
-                className="px-4 py-2 text-xs md:text-sm"
+                className="px-3.5 py-2 text-xs md:text-sm"
               >
                 Guide
               </BrutalButton>
@@ -322,32 +643,41 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                 scope={scope}
                 variant="default"
                 onPress={onCycleAspectRatio}
-                className="px-4 py-2 text-xs md:text-sm"
+                className="px-3.5 py-2 text-xs md:text-sm"
               >
-                Aspect · {aspectRatio}
+                {aspectRatio}
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-audio"
                 scope={scope}
                 variant="default"
                 onPress={onOpenAudioModal}
-                className="px-4 py-2 text-xs md:text-sm"
+                className="px-3.5 py-2 text-xs md:text-sm"
               >
                 Audio / Subs
+              </BrutalButton>
+              <BrutalButton
+                focusId="osd-btn-sleep"
+                scope={scope}
+                variant={sleepMode !== 'off' ? 'coral' : 'dark'}
+                onPress={handleCycleSleepTimer}
+                className="px-3.5 py-2 text-xs md:text-sm"
+              >
+                {sleepLabel}
               </BrutalButton>
               <BrutalButton
                 focusId="osd-btn-retry"
                 scope={scope}
                 variant="dark"
                 onPress={() => playerRef.current?.retry()}
-                className="px-4 py-2 text-xs md:text-sm"
+                className="px-3.5 py-2 text-xs md:text-sm"
               >
                 Reload
               </BrutalButton>
             </div>
 
             <div className="font-tv-mono text-xs text-[#666672] hidden 2xl:block">
-              0–9 Direct · Color Keys Active
+              0–9 Direct · L Prev CH · Color Keys
             </div>
           </div>
         </div>

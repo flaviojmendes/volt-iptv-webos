@@ -93,8 +93,35 @@ export const CompanionPairPage: React.FC = () => {
   const [xtPass, setXtPass] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [sendingCmd, setSendingCmd] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+
+  const handleSendRemoteCommand = async (
+    action: 'play_pause' | 'ch_up' | 'ch_down' | 'mute'
+  ) => {
+    if (!activeCode) return;
+    setSendingCmd(action);
+    setError(null);
+    try {
+      const res = await fetch(`${apiBase}/api/tv`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: activeCode,
+          action: 'remote_command',
+          command: { action },
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Command failed');
+      setBanner(`SENT "${action.replace('_', ' ').toUpperCase()}" TO ${device?.label || activeCode}`);
+    } catch (err: any) {
+      setError(err?.message || 'Could not send remote command');
+    } finally {
+      setSendingCmd(null);
+    }
+  };
 
   const rememberTv = useCallback((code: string, label: string) => {
     setSavedTvs((prev) => {
@@ -465,6 +492,57 @@ export const CompanionPairPage: React.FC = () => {
               >
                 ↻ REFRESH
               </button>
+            </div>
+          )}
+
+          {/* Companion Remote Control & Search-to-Cast Bar */}
+          {device && activeCode && (
+            <div className="bg-[#0B0B0E] border border-[#26262E] p-3.5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-tv-mono text-[11px] text-volt uppercase tracking-widest">
+                  📺 TV Remote &amp; Cast
+                </span>
+                <a
+                  href={`/watch?code=${encodeURIComponent(activeCode)}&view=search`}
+                  className="bg-volt text-ink px-3 py-1 font-tv-display text-xs font-semibold hover:bg-paper transition-colors"
+                >
+                  🔍 Search &amp; Play on TV →
+                </a>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(sendingCmd)}
+                  onClick={() => handleSendRemoteCommand('ch_down')}
+                  className="bg-[#141418] border border-[#2C2C35] hover:border-volt text-paper py-2 font-tv-mono text-xs cursor-pointer"
+                >
+                  ▼ CH −
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(sendingCmd)}
+                  onClick={() => handleSendRemoteCommand('play_pause')}
+                  className="bg-[#141418] border border-[#2C2C35] hover:border-volt text-paper py-2 font-tv-mono text-xs cursor-pointer"
+                >
+                  ▶ / ❚❚
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(sendingCmd)}
+                  onClick={() => handleSendRemoteCommand('mute')}
+                  className="bg-[#141418] border border-[#2C2C35] hover:border-volt text-paper py-2 font-tv-mono text-xs cursor-pointer"
+                >
+                  🔇 Mute
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(sendingCmd)}
+                  onClick={() => handleSendRemoteCommand('ch_up')}
+                  className="bg-[#141418] border border-[#2C2C35] hover:border-volt text-paper py-2 font-tv-mono text-xs cursor-pointer"
+                >
+                  ▲ CH +
+                </button>
+              </div>
             </div>
           )}
         </section>
