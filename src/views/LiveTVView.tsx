@@ -16,6 +16,8 @@ interface LiveTVViewProps {
   recentChannelIds: string[];
   activeChannel: Channel | null;
   aspectRatio: AspectRatioMode;
+  isLoading?: boolean;
+  loadingMessage?: string;
   onTuneChannel: (channel: Channel, goFullscreen: boolean) => void;
   onToggleFavorite: (channel: Channel) => void;
   onOpenEpg: () => void;
@@ -82,6 +84,8 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   recentChannelIds,
   activeChannel,
   aspectRatio,
+  isLoading = false,
+  loadingMessage = 'Loading channels…',
   onTuneChannel,
   onToggleFavorite,
   onOpenEpg,
@@ -412,6 +416,8 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
             favoritesSet={favoritesSet}
             activeChannelId={previewChannel?.id || null}
             highlightedChannelId={highlightedChannel?.id || null}
+            isLoading={isLoading}
+            loadingMessage={loadingMessage}
             onHighlightChannel={handleHighlightChannel}
             onSelectChannel={(ch) => {
               if (typeof window !== 'undefined' && window.innerWidth < 1024) {
@@ -552,6 +558,19 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
                 </BrutalButton>
               </div>
             </>
+          ) : isLoading ? (
+            <div className="space-y-3 pt-2">
+              <div className="flex items-center space-x-2.5 font-tv-mono text-xs text-volt uppercase tracking-widest">
+                <span className="w-2 h-2 bg-volt inline-block animate-hard-blink" />
+                <span>{loadingMessage}</span>
+              </div>
+              <div className="w-48 h-[3px] bg-[#1F1F26] overflow-hidden">
+                <div className="h-full w-1/2 bg-volt animate-pulse" />
+              </div>
+              <div className="font-tv-mono text-xs text-muted">
+                Preparing your live channels and preview…
+              </div>
+            </div>
           ) : (
             <div className="font-tv-mono text-muted text-sm">Select a channel to preview</div>
           )}

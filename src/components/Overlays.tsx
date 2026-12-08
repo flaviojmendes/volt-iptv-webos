@@ -43,6 +43,7 @@ interface TopNavBarProps {
   liveCount?: number;
   movieCount?: number;
   seriesShowCount?: number;
+  isLoading?: boolean;
 }
 
 export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
@@ -53,6 +54,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
   liveCount = 0,
   movieCount = 0,
   seriesShowCount = 0,
+  isLoading = false,
 }) => {
   const navItems: Array<{ view: AppView; label: string; count?: number }> = [
     { view: 'live', label: 'Live TV', count: liveCount > 0 ? liveCount : undefined },
@@ -76,10 +78,17 @@ export const TopNavBar: React.FC<TopNavBarProps> = React.memo(({
 
         <span className="h-4 w-px bg-[#232329] shrink-0" />
 
-        <span className="font-tv-mono text-[11px] lg:text-xs text-muted truncate max-w-[160px] sm:max-w-[240px]">
-          {activePlaylist
-            ? `${activePlaylist.name} · ${channelCount.toLocaleString()}`
-            : 'No playlist'}
+        <span className="font-tv-mono text-[11px] lg:text-xs text-muted truncate max-w-[160px] sm:max-w-[260px] flex items-center">
+          {isLoading && channelCount === 0 ? (
+            <>
+              <span className="w-1.5 h-1.5 bg-volt inline-block mr-2 animate-hard-blink shrink-0" />
+              <span className="text-volt">Loading playlist…</span>
+            </>
+          ) : activePlaylist ? (
+            `${activePlaylist.name} · ${channelCount.toLocaleString()}`
+          ) : (
+            'No playlist'
+          )}
         </span>
       </div>
 

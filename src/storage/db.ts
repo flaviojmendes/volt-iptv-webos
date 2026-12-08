@@ -220,7 +220,7 @@ export async function loadPlaylistChannels(playlistId: string): Promise<Channel[
       window.clearTimeout(timer);
       resolve(val);
     };
-    const timer = window.setTimeout(() => done([]), 8000);
+    const timer = window.setTimeout(() => done([]), 25000);
     try {
       const tx = db.transaction(STORE_CHANNELS, 'readonly');
       const req = tx.objectStore(STORE_CHANNELS).get(playlistId);

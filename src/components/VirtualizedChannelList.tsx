@@ -11,6 +11,8 @@ interface VirtualizedChannelListProps {
   favoritesSet: Set<string>;
   activeChannelId: string | null;
   highlightedChannelId: string | null;
+  isLoading?: boolean;
+  loadingMessage?: string;
   onHighlightChannel: (channel: Channel) => void;
   onSelectChannel: (channel: Channel) => void;
   onExitLeft: () => string | void;
@@ -173,6 +175,8 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
   favoritesSet,
   activeChannelId,
   highlightedChannelId,
+  isLoading = false,
+  loadingMessage = 'Loading channels…',
   onHighlightChannel,
   onSelectChannel,
   onExitLeft,
@@ -266,6 +270,34 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
   );
 
   if (channels.length === 0) {
+    if (isLoading) {
+      return (
+        <div className="h-full flex flex-col justify-between p-5 overflow-hidden">
+          <div className="pb-4 border-b border-[#1D1D23] flex items-center space-x-3">
+            <span className="w-2 h-2 bg-volt inline-block animate-hard-blink shrink-0" />
+            <span className="font-tv-mono text-xs text-volt uppercase tracking-widest truncate">
+              {loadingMessage}
+            </span>
+          </div>
+          <div className="flex-1 py-3 space-y-3 overflow-hidden">
+            {Array.from({ length: 8 }, (_, idx) => (
+              <div
+                key={idx}
+                className="flex items-center space-x-3.5 px-2 py-2.5 border-b border-[#18181E]"
+              >
+                <div className="w-8 h-3 bg-[#1A1A22] animate-pulse shrink-0" />
+                <div className="w-10 h-10 bg-[#1A1A22] animate-pulse shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-3.5 w-3/4 bg-[#1F1F28] animate-pulse" />
+                  <div className="h-2.5 w-1/2 bg-[#16161D] animate-pulse" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="h-full flex items-center justify-center p-8">
         <div className="text-center max-w-xs">

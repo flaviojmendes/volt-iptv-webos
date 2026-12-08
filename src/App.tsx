@@ -88,6 +88,7 @@ const ASPECT_MODES: AspectRatioMode[] = ['16:9', 'fill', '4:3', 'original'];
 interface AppShellProps {
   activeScope: string;
   hydrating: boolean;
+  bootLoading: boolean;
   hydratingMsg: string;
   activeView: AppView;
   isFullscreen: boolean;
@@ -181,16 +182,19 @@ const AppShell: React.FC<AppShellProps> = (props) => {
 
   if (props.hydrating) {
     return (
-      <div className="fixed inset-0 flex flex-col items-center justify-center bg-[#09090B] text-paper select-none">
+      <div className="fixed inset-0 flex flex-col items-center justify-center bg-[#09090B] text-paper select-none px-6">
         <div className="flex items-center space-x-3">
           <span className="w-3.5 h-3.5 bg-volt inline-block" />
           <span className="font-tv-display text-3xl font-bold tracking-tight">VOLT</span>
         </div>
-        <div className="mt-4 w-44 h-[2px] bg-[#1F1F26] overflow-hidden">
+        <div className="mt-5 w-56 h-[3px] bg-[#1F1F26] overflow-hidden">
           <div className="h-full w-1/2 bg-volt animate-pulse" />
         </div>
-        <div className="mt-3 font-tv-mono text-xs text-muted uppercase tracking-widest">
+        <div className="mt-3.5 font-tv-mono text-xs sm:text-sm text-paper/90 uppercase tracking-widest text-center">
           {props.hydratingMsg}
+        </div>
+        <div className="mt-1.5 font-tv-mono text-[11px] text-muted text-center">
+          Please wait while your channels are prepared
         </div>
       </div>
     );
@@ -208,6 +212,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
             liveCount={props.liveChannels.length}
             movieCount={props.movieChannels.length}
             seriesShowCount={props.seriesShowCount}
+            isLoading={props.bootLoading || props.loadingPlaylist}
           />
 
           <main className="flex-1 min-h-0 overflow-hidden relative">
@@ -236,6 +241,8 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 recentChannelIds={props.recentChannelIds}
                 activeChannel={props.activeChannel}
                 aspectRatio={props.settings.aspectRatio}
+                isLoading={props.bootLoading || props.loadingPlaylist}
+                loadingMessage={props.hydratingMsg}
                 onTuneChannel={props.onTuneChannel}
                 onToggleFavorite={(ch) => props.onToggleFavorite(ch)}
                 onOpenEpg={() => props.onSelectView('epg')}
@@ -391,7 +398,8 @@ export const App: React.FC = () => {
   const [forceStartFromZero, setForceStartFromZero] = useState<boolean>(false);
 
   const [hydrating, setHydrating] = useState<boolean>(true);
-  const [hydratingMsg, setHydratingMsg] = useState<string>('Starting VOLT…');
+  const [bootLoading, setBootLoading] = useState<boolean>(true);
+  const [hydratingMsg, setHydratingMsg] = useState<string>('Loading your channels…');
   const [activeView, setActiveView] = useState<AppView>(() =>
     settings.activePlaylistId ? 'live' : 'onboarding'
   );
@@ -588,10 +596,10 @@ export const App: React.FC = () => {
   // Hydrate saved playlists from IndexedDB on boot + auto-upgrade v5 (m3u_plus + curated categories)
   useEffect(() => {
     let mounted = true;
-    // Hard safety watchdog so the splash screen can NEVER hang indefinitely on any TV
+    // Show the live shell with an explicit loading state if hydration takes longer than 18s
     const watchdog = window.setTimeout(() => {
       if (mounted) setHydrating(false);
-    }, 10000);
+    }, 18000);
 
     (async () => {
       try {
@@ -624,6 +632,7 @@ export const App: React.FC = () => {
 
         // If IndexedDB quota evicted cached channels for a remote/Xtream playlist, re-fetch automatically
         if (chList.length === 0 && activeMeta) {
+          if (mounted) setHydratingMsg(`Downloading ${activeMeta.name}…`);
           try {
             if (activeMeta.sourceType === 'm3u_url' && activeMeta.url) {
               chList = await fetchM3UPlaylist(activeMeta.url);
@@ -672,6 +681,7 @@ export const App: React.FC = () => {
           setActiveView('live');
           setShowWizard(false);
           setHydrating(false);
+          setBootLoading(false);
 
           // Persist reclassified playlist in background — NEVER block UI hydration on IndexedDB write!
           if (hadJunkGroups && activeMeta) {
@@ -859,7 +869,10 @@ export const App: React.FC = () => {
         }
       } finally {
         window.clearTimeout(watchdog);
-        if (mounted) setHydrating(false);
+        if (mounted) {
+          setHydrating(false);
+          setBootLoading(false);
+        }
       }
     })();
     return () => {
@@ -1329,6 +1342,7 @@ export const App: React.FC = () => {
       <AppShell
         activeScope={activeScope}
         hydrating={hydrating}
+        bootLoading={bootLoading}
         hydratingMsg={hydratingMsg}
         activeView={activeView}
         isFullscreen={isFullscreen}
