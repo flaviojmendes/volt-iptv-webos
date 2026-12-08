@@ -10,7 +10,6 @@ import {
   resetTvDeviceCode,
   setLastSyncedRevision,
 } from '../config/companion';
-import { SAMPLE_M3U_TEXT } from '../data/demoStreams';
 import { isUiSoundsEnabled, setUiSoundsEnabled } from '../utils/tvAudio';
 
 interface OnboardingViewProps {
@@ -18,8 +17,6 @@ interface OnboardingViewProps {
   activePlaylistId: string | null;
   loading: boolean;
   errorMsg: string | null;
-  onLoadDemo: () => void;
-  onLoadStressTest: () => void;
   onImportM3UUrl: (url: string, name?: string) => void;
   onImportM3UText: (text: string, name?: string) => void;
   onImportM3UFile?: (file: File) => Promise<boolean>;
@@ -79,8 +76,6 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   activePlaylistId,
   loading,
   errorMsg,
-  onLoadDemo,
-  onLoadStressTest,
   onImportM3UUrl,
   onImportM3UText,
   onImportM3UFile,
@@ -93,7 +88,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [uiAudioOn, setUiAudioOn] = useState<boolean>(() => isUiSoundsEnabled());
   const [m3uName, setM3uName] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
-  const [m3uRaw, setM3uRaw] = useState(SAMPLE_M3U_TEXT);
+  const [m3uRaw, setM3uRaw] = useState('');
   const [uploadingFileName, setUploadingFileName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -216,16 +211,14 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
         password: pl.xtreamPassword,
         playlistName: pl.name,
       });
-    } else if (pl.sourceType === 'demo') {
-      onLoadDemo();
     }
   };
 
   return (
     <div className="w-full h-full flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden bg-[#09090B]">
-      {/* LEFT (Mobile full width / Desktop 58%): Saved Playlists + Quick Demo + Direct Add */}
+      {/* LEFT (Mobile full width / Desktop 58%): Saved Playlists + Direct Add */}
       <div className="w-full lg:w-[58%] lg:h-full border-b lg:border-b-0 lg:border-r border-[#232329] p-5 lg:p-7 flex flex-col space-y-6 lg:overflow-y-auto shrink-0">
-        {/* Header + Quick Demo Actions */}
+        {/* Header + Actions */}
         <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[#1D1D23]">
           <div>
             <div className="font-tv-mono text-xs text-muted uppercase tracking-widest">
@@ -237,21 +230,12 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <BrutalButton
-              focusId="onboard-demo-btn"
-              variant="volt"
-              disabled={loading}
-              onPress={onLoadDemo}
-              className="px-4 py-2 text-xs md:text-sm"
-            >
-              ▶ Demo Streams
-            </BrutalButton>
             {onOpenSetupGuide && (
               <BrutalButton
                 focusId="onboard-guide-btn"
-                variant="default"
+                variant="volt"
                 onPress={onOpenSetupGuide}
-                className="px-3.5 py-2 text-xs md:text-sm"
+                className="px-4 py-2 text-xs md:text-sm"
               >
                 Setup Guide
               </BrutalButton>
@@ -268,15 +252,6 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             >
               UI Audio · {uiAudioOn ? 'On' : 'Off'}
             </BrutalButton>
-            <BrutalButton
-              focusId="onboard-stress-btn"
-              variant="dark"
-              disabled={loading}
-              onPress={onLoadStressTest}
-              className="px-3 py-2 text-xs md:text-sm"
-            >
-              12K Test
-            </BrutalButton>
           </div>
         </div>
 
@@ -290,7 +265,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
 
           {playlists.length === 0 ? (
             <div className="border border-[#1D1D23] bg-[#0D0D10] p-4 font-tv-mono text-xs text-muted">
-              No saved playlists yet. Scan the QR code on the right with your phone, or open Demo Streams.
+              No saved playlists yet. Scan the QR code on the right with your phone, paste an M3U URL, or upload an .m3u file.
             </div>
           ) : (
             <div className="border border-[#232329] divide-y divide-[#1D1D23] max-h-[210px] overflow-y-auto">
@@ -526,8 +501,9 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
                 <textarea
                   rows={4}
                   value={m3uRaw}
+                  placeholder={'#EXTM3U\n#EXTINF:-1 group-title="Live",Channel Name\nhttp://...'}
                   onChange={(e) => setM3uRaw(e.target.value)}
-                  className="w-full bg-transparent text-paper font-tv-mono text-xs outline-none resize-none"
+                  className="w-full bg-transparent text-paper font-tv-mono text-xs placeholder:text-[#4A4A55] outline-none resize-none"
                 />
               </div>
               <div className="flex justify-end">

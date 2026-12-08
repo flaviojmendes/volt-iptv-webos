@@ -1,6 +1,6 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel, EpgProgram, SeriesShow } from '../types/iptv';
-import { getChannelNowNext } from '../data/demoStreams';
+import { getChannelNowNext } from '../utils/epg';
 import {
   runRankedSearch,
   SearchIndexEntry,

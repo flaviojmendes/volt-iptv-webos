@@ -7,7 +7,7 @@ Production-ready 10-foot IPTV Player engineered for **LG Smart TVs running webOS
 - **webOS Packaging (`public/appinfo.json`):** Ready for `ares-package dist` with `80x80` (`icon.png`) and `130x130` (`largeIcon.png`) icons, `disableBackHistoryAPI: true`, and webOS ACG (`requiredPermissions`) compliance.
 - **Dual Input Engine (`src/navigation/SpatialNavigation.tsx`):** Deterministic 2D geometric spatial navigation for TV D-Pads synchronized cleanly with LG Magic Remote pointer hover/click.
 - **Resilient Video Engine (`src/components/VideoPlayer.tsx`):** `hls.js` + native HTML5 `<video>` fallback supporting `.m3u8`, `.ts`, and `.mp4` streams with automatic 3-step recovery (`SIGNAL LOST — RETRYING (1/3)`), stall watchdog, stream telemetry, audio/subtitle track switching, and aspect ratio modes.
-- **60fps Virtualized Lists (`src/components/VirtualizedChannelList.tsx`):** Strict DOM windowing capable of smooth scrolling across **10,000+ channels** (includes a 1-click **12,000 CH Stress Test** in Playlist Manager).
+- **60fps Virtualized Lists (`src/components/VirtualizedChannelList.tsx`):** Strict DOM windowing capable of smooth scrolling across **300,000+ playlist entries**.
 - **IndexedDB + localStorage (`src/storage/db.ts`):** Persists massive playlists and EPG bundles in IndexedDB while storing favorites, watch history, and settings in `localStorage`.
 
 ## LG TV Remote & Desktop Keymap

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AspectRatioMode, Channel, EpgProgram, PlayerTrack, StreamTelemetry } from '../types/iptv';
-import { getChannelNowNext } from '../data/demoStreams';
+import { getChannelNowNext } from '../utils/epg';
 import { BrutalButton, ChannelLogoBadge, formatClockTime } from '../components/BrutalUI';
 import { LiveClock } from '../components/Overlays';
 import { PlaybackStatus, VideoPlayer, VideoPlayerHandle } from '../components/VideoPlayer';

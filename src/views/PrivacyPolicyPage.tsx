@@ -52,7 +52,7 @@ export const PrivacyPolicyPage: React.FC = () => {
           <section className="space-y-2">
             <h2 className="font-tv-display text-lg text-volt">4. THIRD-PARTY STREAM PROVIDERS</h2>
             <p className="text-muted">
-              VOLT // IPTV is a bring-your-own-playlist media player. When you play a live or on-demand stream from a playlist you provide (or from the built-in legal free-to-air demo streams), your TV connects directly to the third-party media server hosting that stream. Those external servers may log standard technical connection metadata (such as IP address and user agent) under their own privacy policies. VOLT // IPTV does not host, control, or provide copyrighted television content.
+              VOLT // IPTV is a bring-your-own-playlist media player. When you play a live or on-demand stream from a playlist you provide, your device connects directly to the third-party media server hosting that stream. Those external servers may log standard technical connection metadata (such as IP address and user agent) under their own privacy policies. VOLT // IPTV does not host, control, or provide television channels or media content.
             </p>
           </section>
 

@@ -18,7 +18,6 @@ interface WelcomeOnboardingProps {
   seriesShowCount: number;
   activePlaylistName: string | null;
   hasExistingPlaylist: boolean;
-  onLoadDemo: () => Promise<boolean>;
   onImportM3UUrl: (url: string, name?: string) => Promise<boolean>;
   onImportM3UText: (text: string, name?: string) => Promise<boolean>;
   onImportM3UFile?: (file: File) => Promise<boolean>;
@@ -79,7 +78,6 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
   seriesShowCount,
   activePlaylistName,
   hasExistingPlaylist,
-  onLoadDemo,
   onImportM3UUrl,
   onImportM3UText,
   onImportM3UFile,
@@ -195,11 +193,6 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
     }, 5000);
     return () => window.clearInterval(id);
   }, [step, pollPhoneSync]);
-
-  const handleTryDemo = async () => {
-    const ok = await onLoadDemo();
-    if (ok) setStep(3);
-  };
 
   const handleM3uSubmit = async () => {
     const ok = await onImportM3UUrl(m3uUrl, m3uName);
@@ -348,14 +341,17 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
               </BrutalButton>
 
               <BrutalButton
-                focusId="wiz-demo-btn"
+                focusId="wiz-upload-file-btn"
                 scope="onboarding-wizard"
                 variant="default"
                 disabled={loading}
-                onPress={handleTryDemo}
+                onPress={() => {
+                  setConnectMode('file');
+                  setStep(2);
+                }}
                 className="px-7 py-4 text-base"
               >
-                {loading ? 'Loading Demo...' : 'Try Free-to-Air Demo'}
+                Upload .M3U File
               </BrutalButton>
             </div>
           </div>
@@ -499,16 +495,6 @@ export const WelcomeOnboarding: React.FC<WelcomeOnboardingProps> = ({
                       className="px-6 py-3 text-sm"
                     >
                       {loading ? 'Syncing...' : '↻ Sync Now'}
-                    </BrutalButton>
-                    <BrutalButton
-                      focusId="wiz-step2-demo"
-                      scope="onboarding-wizard"
-                      variant="default"
-                      disabled={loading}
-                      onPress={handleTryDemo}
-                      className="px-5 py-3 text-sm"
-                    >
-                      Try Demo Instead
                     </BrutalButton>
                     <BrutalButton
                       focusId="wiz-step2-back"

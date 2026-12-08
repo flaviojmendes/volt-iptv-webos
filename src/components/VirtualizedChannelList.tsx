@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel, EpgProgram } from '../types/iptv';
-import { getChannelNowNext } from '../data/demoStreams';
+import { getChannelNowNext } from '../utils/epg';
 import { Direction, useFocusable, useSpatialNavigation } from '../navigation/SpatialNavigation';
 import { ChannelLogoBadge } from './BrutalUI';
 

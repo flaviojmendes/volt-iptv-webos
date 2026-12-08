@@ -59,7 +59,7 @@ export interface EpgProgram {
   rating?: string;
 }
 
-export type PlaylistSourceType = 'm3u_url' | 'm3u_text' | 'xtream' | 'demo' | 'stress_test';
+export type PlaylistSourceType = 'm3u_url' | 'm3u_text' | 'xtream';
 
 export interface PlaylistMeta {
   id: string;

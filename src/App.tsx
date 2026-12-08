@@ -25,11 +25,7 @@ import {
   savePlaylistBundle,
   saveSettings,
 } from './storage/db';
-import {
-  DEMO_CHANNELS,
-  generateEpgForChannels,
-  generateStressTestChannels,
-} from './data/demoStreams';
+import { generateEpgForChannels } from './utils/epg';
 import {
   fetchM3UPlaylist,
   fetchXtreamPlaylist,
@@ -116,8 +112,6 @@ interface AppShellProps {
   onSelectView: (view: AppView) => void;
   onSelectSeriesShow: (show: SeriesShow | null) => void;
   onOpenSeriesShowFromSearch: (show: SeriesShow) => void;
-  onLoadDemo: () => Promise<boolean>;
-  onLoadStressTest: () => void;
   onImportM3UUrl: (url: string, name?: string) => Promise<boolean>;
   onImportM3UText: (text: string, name?: string) => Promise<boolean>;
   onImportM3UFile: (file: File) => Promise<boolean>;
@@ -159,7 +153,7 @@ const AppShell: React.FC<AppShellProps> = (props) => {
 
   useEffect(() => {
     if (props.activeView === 'onboarding' && !props.isFullscreen) {
-      window.setTimeout(() => setFocus('onboard-demo-btn', { scroll: false }), 60);
+      window.setTimeout(() => setFocus('onboard-guide-btn', { scroll: false }), 60);
     }
   }, [props.activeView, props.isFullscreen, setFocus]);
 
@@ -190,8 +184,6 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 activePlaylistId={props.activePlaylist?.id || null}
                 loading={props.loadingPlaylist}
                 errorMsg={props.playlistError}
-                onLoadDemo={props.onLoadDemo}
-                onLoadStressTest={props.onLoadStressTest}
                 onImportM3UUrl={props.onImportM3UUrl}
                 onImportM3UText={props.onImportM3UText}
                 onImportM3UFile={props.onImportM3UFile}
@@ -330,7 +322,6 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           seriesShowCount={props.seriesShowCount}
           activePlaylistName={props.activePlaylist?.name || null}
           hasExistingPlaylist={props.channels.length > 0}
-          onLoadDemo={props.onLoadDemo}
           onImportM3UUrl={props.onImportM3UUrl}
           onImportM3UText={props.onImportM3UText}
           onImportM3UFile={props.onImportM3UFile}
@@ -500,7 +491,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const saved = await listPlaylists();
+      const allSaved = await listPlaylists();
+      const isValidSource = (s: string) => s === 'm3u_url' || s === 'm3u_text' || s === 'xtream';
+      const obsolete = allSaved.filter((p) => !isValidSource(p.sourceType));
+      if (obsolete.length > 0) {
+        await Promise.all(obsolete.map((p) => deletePlaylistBundle(p.id)));
+      }
+      const saved = allSaved.filter((p) => isValidSource(p.sourceType));
       if (!mounted) return;
       setPlaylists(saved);
 
@@ -532,8 +529,6 @@ export const App: React.FC = () => {
           );
           const needsUpgrade =
             localStorage.getItem('volt_parser_ver') !== 'v4' &&
-            activeMeta?.sourceType !== 'demo' &&
-            activeMeta?.sourceType !== 'stress_test' &&
             (distinctGroups.size <= 3 ||
               (Boolean(activeMeta?.url) &&
                 upgradeToHlsOutputIfApplicable(activeMeta!.url!) !== activeMeta!.url!));
@@ -712,49 +707,6 @@ export const App: React.FC = () => {
       if (osdTimerRef.current !== null) window.clearTimeout(osdTimerRef.current);
     };
   }, [isFullscreen, pokeOsd]);
-
-  const handleLoadDemo = useCallback(async (): Promise<boolean> => {
-    setLoadingPlaylist(true);
-    setPlaylistError(null);
-    try {
-      const epg = generateEpgForChannels(DEMO_CHANNELS);
-      const meta: PlaylistMeta = {
-        id: 'demo-fta-v1',
-        name: 'Free-to-Air Demo Streams',
-        sourceType: 'demo',
-        channelCount: DEMO_CHANNELS.length,
-        updatedAt: Date.now(),
-      };
-      await activatePlaylistData(meta, DEMO_CHANNELS, epg);
-      return true;
-    } catch (err: any) {
-      setPlaylistError(err?.message || 'Failed to load demo streams');
-      return false;
-    } finally {
-      setLoadingPlaylist(false);
-    }
-  }, [activatePlaylistData]);
-
-  const handleLoadStressTest = useCallback(async () => {
-    setLoadingPlaylist(true);
-    setPlaylistError(null);
-    try {
-      const stressChannels = generateStressTestChannels(12000);
-      const epg = generateEpgForChannels(stressChannels, 120);
-      const meta: PlaylistMeta = {
-        id: 'stress-12k-v1',
-        name: '12,000 CH Stress Test',
-        sourceType: 'stress_test',
-        channelCount: stressChannels.length,
-        updatedAt: Date.now(),
-      };
-      await activatePlaylistData(meta, stressChannels, epg);
-    } catch (err: any) {
-      setPlaylistError(err?.message || 'Failed to generate stress test playlist');
-    } finally {
-      setLoadingPlaylist(false);
-    }
-  }, [activatePlaylistData]);
 
   const handleImportM3UUrl = useCallback(
     async (url: string, name?: string): Promise<boolean> => {
@@ -1000,12 +952,13 @@ export const App: React.FC = () => {
       setIsFullscreen(false);
       if (view !== 'series') setSelectedSeriesShow(null);
       if (view !== 'onboarding' && channels.length === 0) {
-        handleLoadDemo().then(() => setActiveView(view));
+        setActiveView('onboarding');
+        showToast('Add a playlist first to start watching');
         return;
       }
       setActiveView(view);
     },
-    [channels.length, handleLoadDemo]
+    [channels.length, showToast]
   );
 
   const handleOpenSeriesShowFromSearch = useCallback((show: SeriesShow) => {
@@ -1172,8 +1125,6 @@ export const App: React.FC = () => {
         onSelectView={handleSelectView}
         onSelectSeriesShow={setSelectedSeriesShow}
         onOpenSeriesShowFromSearch={handleOpenSeriesShowFromSearch}
-        onLoadDemo={handleLoadDemo}
-        onLoadStressTest={handleLoadStressTest}
         onImportM3UUrl={handleImportM3UUrl}
         onImportM3UText={handleImportM3UText}
         onImportM3UFile={handleImportM3UFile}
