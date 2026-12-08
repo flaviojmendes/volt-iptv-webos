@@ -101,6 +101,7 @@ interface AppShellProps {
   channels: Channel[];
   liveChannels: Channel[];
   movieChannels: Channel[];
+  selectedMovie: Channel | null;
   seriesShowCount: number;
   seriesShows: SeriesShow[];
   seriesGroups: GroupSummary[];
@@ -124,6 +125,8 @@ interface AppShellProps {
   toastMsg: string | null;
   fullscreenPlayerRef: React.RefObject<VideoPlayerHandle>;
   onSelectView: (view: AppView) => void;
+  onSelectMovie: (movie: Channel | null) => void;
+  onOpenMovieFromSearch: (movie: Channel) => void;
   onSelectSeriesShow: (show: SeriesShow | null) => void;
   onOpenSeriesShowFromSearch: (show: SeriesShow) => void;
   onImportM3UUrl: (url: string, name?: string) => Promise<boolean>;
@@ -243,7 +246,13 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 aspectRatio={props.settings.aspectRatio}
                 isLoading={props.bootLoading || props.loadingPlaylist}
                 loadingMessage={props.hydratingMsg}
-                onTuneChannel={props.onTuneChannel}
+                onTuneChannel={(ch, goFs) => {
+                  if (ch.kind === 'movie') {
+                    props.onOpenMovieFromSearch(ch);
+                  } else {
+                    props.onTuneChannel(ch, goFs);
+                  }
+                }}
                 onToggleFavorite={(ch) => props.onToggleFavorite(ch)}
                 onOpenEpg={() => props.onSelectView('epg')}
                 onTelemetryChange={props.onTelemetryChange}
@@ -255,9 +264,11 @@ const AppShell: React.FC<AppShellProps> = (props) => {
             {props.activeView === 'movies' && (
               <MoviesView
                 movies={props.movieChannels}
+                selectedMovie={props.selectedMovie}
                 favoritesSet={props.favoritesSet}
                 recentChannelIds={props.recentChannelIds}
                 watchProgress={props.watchProgress}
+                onSelectMovie={props.onSelectMovie}
                 onPlayMovie={(m) => props.onTuneChannel(m, true)}
                 onStartOverMovie={props.onStartOverChannel}
                 onToggleFavorite={(m) => props.onToggleFavorite(m)}
@@ -287,7 +298,13 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 epgMap={props.epgMap}
                 nowMs={props.nowMs}
                 activeChannelId={props.activeChannel?.id || null}
-                onTuneChannel={props.onTuneChannel}
+                onTuneChannel={(ch, goFs) => {
+                  if (ch.kind === 'movie') {
+                    props.onOpenMovieFromSearch(ch);
+                  } else {
+                    props.onTuneChannel(ch, goFs);
+                  }
+                }}
                 scope="root"
               />
             )}
@@ -299,7 +316,13 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 nowMs={props.nowMs}
                 favoritesSet={props.favoritesSet}
                 quickTopics={props.quickSearchTopics}
-                onTuneChannel={props.onTuneChannel}
+                onTuneChannel={(ch, goFs) => {
+                  if (ch.kind === 'movie') {
+                    props.onOpenMovieFromSearch(ch);
+                  } else {
+                    props.onTuneChannel(ch, goFs);
+                  }
+                }}
                 onOpenSeriesShow={props.onOpenSeriesShowFromSearch}
                 scope="root"
               />
@@ -403,6 +426,7 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<AppView>(() =>
     settings.activePlaylistId ? 'live' : 'onboarding'
   );
+  const [selectedMovie, setSelectedMovie] = useState<Channel | null>(null);
   const [selectedSeriesShow, setSelectedSeriesShow] = useState<SeriesShow | null>(null);
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -569,6 +593,7 @@ export const App: React.FC = () => {
       setEpgMap(epg);
       const firstLive = list.find((c) => c.kind === 'live') || list[0] || null;
       setActiveChannel(firstLive);
+      setSelectedMovie(null);
       setSelectedSeriesShow(null);
       setSettings((prev) => ({
         ...prev,
@@ -1198,6 +1223,7 @@ export const App: React.FC = () => {
     (view: AppView) => {
       setIsFullscreen(false);
       if (view !== 'series') setSelectedSeriesShow(null);
+      if (view !== 'movies') setSelectedMovie(null);
       if (view !== 'onboarding' && channels.length === 0) {
         setActiveView('onboarding');
         showToast('Add a playlist first to start watching');
@@ -1209,6 +1235,12 @@ export const App: React.FC = () => {
     },
     [channels.length, showToast]
   );
+
+  const handleOpenMovieFromSearch = useCallback((movie: Channel) => {
+    setIsFullscreen(false);
+    setSelectedMovie(movie);
+    setActiveView('movies');
+  }, []);
 
   const handleOpenSeriesShowFromSearch = useCallback((show: SeriesShow) => {
     setIsFullscreen(false);
@@ -1264,6 +1296,10 @@ export const App: React.FC = () => {
         setIsFullscreen(false);
         return;
       }
+      if (activeView === 'movies' && selectedMovie) {
+        setSelectedMovie(null);
+        return;
+      }
       if (activeView === 'series' && selectedSeriesShow) {
         setSelectedSeriesShow(null);
         return;
@@ -1274,7 +1310,16 @@ export const App: React.FC = () => {
       }
       setExitModalOpen(true);
     },
-    [exitModalOpen, showWizard, channels.length, audioModalOpen, isFullscreen, activeView, selectedSeriesShow]
+    [
+      exitModalOpen,
+      showWizard,
+      channels.length,
+      audioModalOpen,
+      isFullscreen,
+      activeView,
+      selectedMovie,
+      selectedSeriesShow,
+    ]
   );
 
   const handleConfirmExit = useCallback(() => {
@@ -1355,6 +1400,7 @@ export const App: React.FC = () => {
         channels={channels}
         liveChannels={liveChannels}
         movieChannels={movieChannels}
+        selectedMovie={selectedMovie}
         seriesShowCount={seriesShows.length > 0 ? seriesShows.length : seriesShowCount}
         seriesShows={seriesShows}
         seriesGroups={seriesGroups}
@@ -1378,6 +1424,8 @@ export const App: React.FC = () => {
         toastMsg={toastMsg}
         fullscreenPlayerRef={fullscreenPlayerRef}
         onSelectView={handleSelectView}
+        onSelectMovie={setSelectedMovie}
+        onOpenMovieFromSearch={handleOpenMovieFromSearch}
         onSelectSeriesShow={setSelectedSeriesShow}
         onOpenSeriesShowFromSearch={handleOpenSeriesShowFromSearch}
         onImportM3UUrl={handleImportM3UUrl}

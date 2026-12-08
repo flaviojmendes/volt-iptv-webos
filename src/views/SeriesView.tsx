@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Channel, SeriesEpisode, SeriesShow, WatchProgressEntry } from '../types/iptv';
 import { GroupSummary, normalizeText } from '../utils/catalog';
 import { formatPlaybackTime, formatTimeLeft } from '../storage/db';
+import { fetchTitleMetadata, TitleMetadata } from '../services/metadata';
 import { BrutalButton } from '../components/BrutalUI';
 import { TrailerPreview } from '../components/TrailerPreview';
 import { CatalogItem, CatalogRail, NetflixCatalog } from '../components/NetflixCatalog';
@@ -219,6 +220,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   >(null);
   const [detailMuted, setDetailMuted] = useState(true);
   const [heroDetailPlaying, setHeroDetailPlaying] = useState(false);
+  const [showMeta, setShowMeta] = useState<TitleMetadata | null>(null);
   const detailTimerRef = useRef<number | null>(null);
 
   // Index series episode progress by channelId, url, and normalized seriesKey
@@ -279,6 +281,14 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   useEffect(() => {
     clearDetailTimer();
     if (selectedShow) {
+      let cancelled = false;
+      setShowMeta(null);
+      fetchTitleMetadata(selectedShow.title, selectedShow.year, 'series')
+        .then((res) => {
+          if (!cancelled) setShowMeta(res);
+        })
+        .catch(() => {});
+
       const resumed = findShowResume(selectedShow);
       const initialSeason =
         resumed?.episode.season ?? selectedShow.seasons[0]?.seasonNumber ?? 1;
@@ -297,11 +307,17 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
           70
         );
         return () => {
+          cancelled = true;
           window.clearTimeout(t);
           clearDetailTimer();
         };
       }
+      return () => {
+        cancelled = true;
+        clearDetailTimer();
+      };
     }
+    setShowMeta(null);
     return clearDetailTimer;
   }, [selectedShow, setFocus, clearDetailTimer, findShowResume]);
 
@@ -600,6 +616,12 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
             <h1 className="font-tv-display text-2xl sm:text-4xl lg:text-5xl text-paper mt-2 leading-tight">
               {selectedShow.title}
             </h1>
+
+            {showMeta?.synopsis && (
+              <p className="mt-2.5 max-w-2xl text-xs sm:text-sm text-paper/80 leading-relaxed line-clamp-3">
+                {showMeta.synopsis}
+              </p>
+            )}
 
             {showResume && (
               <div className="mt-2.5 flex items-center space-x-3">
