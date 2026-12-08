@@ -446,6 +446,10 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 epgMap={props.epgMap}
                 nowMs={props.nowMs}
                 activeChannelId={props.activeChannel?.id || null}
+                favoritesSet={props.favoritesSet}
+                recentChannelIds={props.recentChannelIds}
+                aspectRatio={props.settings.aspectRatio}
+                hasRealXmltv={Boolean(props.settings.epgXmlUrl)}
                 onTuneChannel={(ch, goFs) => {
                   if (ch.kind === 'movie') {
                     props.onOpenMovieFromSearch(ch);
@@ -453,6 +457,9 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                     props.onTuneChannel(ch, goFs);
                   }
                 }}
+                onToggleFavorite={(ch) => props.onToggleFavorite(ch)}
+                onAddToMosaic={props.onAddToMosaic}
+                onOpenEpgSettings={() => props.onSelectView('onboarding')}
                 scope="root"
               />
             )}
@@ -477,9 +484,12 @@ const AppShell: React.FC<AppShellProps> = (props) => {
               />
             )}
 
-            {/* Floating Live TV Mini-Player while browsing non-Live/non-Mosaic tabs */}
+            {/* Floating Live TV Mini-Player while browsing non-Live/non-Mosaic/non-EPG tabs */}
             </div>
-            {props.miniPlayerChannel && props.activeView !== 'live' && props.activeView !== 'mosaic' && (
+            {props.miniPlayerChannel &&
+              props.activeView !== 'live' &&
+              props.activeView !== 'mosaic' &&
+              props.activeView !== 'epg' && (
               <MiniPlayer
                 channel={props.miniPlayerChannel}
                 aspectRatio={props.settings.aspectRatio}
@@ -2008,7 +2018,7 @@ export const App: React.FC = () => {
     (view: AppView) => {
       setIsFullscreen(false);
       setMosaicPickerOpen(false);
-      if (view === 'live' || view === 'mosaic') setMiniPlayerChannel(null);
+      if (view === 'live' || view === 'mosaic' || view === 'epg') setMiniPlayerChannel(null);
       if (view !== 'series') setSelectedSeriesShow(null);
       if (view !== 'movies') setSelectedMovie(null);
       if (view !== 'onboarding' && channels.length === 0) {
