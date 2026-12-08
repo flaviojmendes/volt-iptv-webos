@@ -79,6 +79,8 @@ const ASPECT_MODES: AspectRatioMode[] = ['16:9', 'fill', '4:3', 'original'];
 
 interface AppShellProps {
   activeScope: string;
+  hydrating: boolean;
+  hydratingMsg: string;
   activeView: AppView;
   isFullscreen: boolean;
   osdVisible: boolean;
@@ -162,6 +164,23 @@ const AppShell: React.FC<AppShellProps> = (props) => {
     const num = parseInt(props.numericDigits, 10);
     return props.liveChannels.find((c) => c.number === num) || props.channels.find((c) => c.number === num) || null;
   }, [props.numericDigits, props.liveChannels, props.channels]);
+
+  if (props.hydrating) {
+    return (
+      <div className="fixed inset-0 flex flex-col items-center justify-center bg-[#09090B] text-paper select-none">
+        <div className="flex items-center space-x-3">
+          <span className="w-3.5 h-3.5 bg-volt inline-block" />
+          <span className="font-tv-display text-3xl font-bold tracking-tight">VOLT</span>
+        </div>
+        <div className="mt-4 w-44 h-[2px] bg-[#1F1F26] overflow-hidden">
+          <div className="h-full w-1/2 bg-volt animate-pulse" />
+        </div>
+        <div className="mt-3 font-tv-mono text-xs text-muted uppercase tracking-widest">
+          {props.hydratingMsg}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 flex flex-col bg-[#09090B] text-paper overflow-hidden select-none">
@@ -345,7 +364,11 @@ export const App: React.FC = () => {
     loadWatchHistory().map((h) => h.channelId)
   );
 
-  const [activeView, setActiveView] = useState<AppView>('onboarding');
+  const [hydrating, setHydrating] = useState<boolean>(true);
+  const [hydratingMsg, setHydratingMsg] = useState<string>('Starting VOLT…');
+  const [activeView, setActiveView] = useState<AppView>(() =>
+    settings.activePlaylistId ? 'live' : 'onboarding'
+  );
   const [selectedSeriesShow, setSelectedSeriesShow] = useState<SeriesShow | null>(null);
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -507,10 +530,53 @@ export const App: React.FC = () => {
           : saved[0]?.id;
 
       if (targetId) {
-        const [chList, epg] = await Promise.all([
+        const activeMeta = saved.find((p) => p.id === targetId) || null;
+        if (mounted && activeMeta) {
+          setHydratingMsg(`Loading ${activeMeta.name}…`);
+        }
+
+        let [chList, epg] = await Promise.all([
           loadPlaylistChannels(targetId),
           loadPlaylistEpg(targetId),
         ]);
+        if (!mounted) return;
+
+        // If IndexedDB quota evicted cached channels for a remote/Xtream playlist, re-fetch automatically
+        if (chList.length === 0 && activeMeta) {
+          try {
+            if (activeMeta.sourceType === 'm3u_url' && activeMeta.url) {
+              chList = await fetchM3UPlaylist(activeMeta.url);
+            } else if (
+              activeMeta.sourceType === 'xtream' &&
+              activeMeta.xtreamServer &&
+              activeMeta.xtreamUsername &&
+              activeMeta.xtreamPassword
+            ) {
+              chList = await fetchXtreamPlaylist({
+                serverUrl: activeMeta.xtreamServer,
+                username: activeMeta.xtreamUsername,
+                password: activeMeta.xtreamPassword,
+                playlistName: activeMeta.name,
+              });
+            }
+            if (mounted && chList.length > 0) {
+              const liveOnly = chList.filter((c) => c.kind === 'live');
+              epg = generateEpgForChannels(liveOnly, 200);
+              try {
+                await savePlaylistBundle(
+                  { ...activeMeta, channelCount: chList.length, updatedAt: Date.now() },
+                  chList,
+                  epg
+                );
+              } catch {
+                // Non-fatal on tight TV storage quota
+              }
+            }
+          } catch {
+            // Fall through to cloud sync check if remote server unreachable
+          }
+        }
+
         if (!mounted) return;
         if (chList.length > 0) {
           setChannels(chList);
@@ -521,9 +587,10 @@ export const App: React.FC = () => {
             chList[0];
           setActiveChannel(restored);
           setActiveView('live');
+          setShowWizard(false);
+          setHydrating(false);
 
           // Auto-upgrade cached playlist once to v4 (m3u_plus + m3u8 + smart bare-M3U categories)
-          const activeMeta = saved.find((p) => p.id === targetId);
           const distinctGroups = new Set(
             chList.map((c) => (c.group || 'General').trim().toLowerCase())
           );
@@ -617,23 +684,29 @@ export const App: React.FC = () => {
           return;
         }
       }
-      // First-run with no local playlist: check if a TV code was passed via /watch?code=..., otherwise open first-in-class Welcome Onboarding
-      const isWebWatchWithCode =
-        typeof window !== 'undefined' &&
-        window.location.pathname.startsWith('/watch') &&
-        new URLSearchParams(window.location.search).has('code');
+      // No cached local playlist channels yet: check if this TV code or /watch?code=... already has a synced playlist in the cloud
+      const isWebWatch =
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/watch');
+      const shouldCheckCloudSync =
+        !isWebWatch || new URLSearchParams(window.location.search).has('code');
 
-      if (isWebWatchWithCode) {
+      if (shouldCheckCloudSync) {
         try {
+          if (mounted) setHydratingMsg('Checking synced playlists…');
           const code = getOrCreateTvDeviceCode();
           const baseUrl = getCompanionBaseUrl();
-          const res = await fetch(`${baseUrl}/api/tv?code=${encodeURIComponent(code)}&role=web`, {
-            cache: 'no-store',
-          });
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const abortTimer = controller ? window.setTimeout(() => controller.abort(), 4500) : null;
+          const res = await fetch(
+            `${baseUrl}/api/tv?code=${encodeURIComponent(code)}&role=${isWebWatch ? 'web' : 'tv'}`,
+            { cache: 'no-store', signal: controller?.signal }
+          );
+          if (abortTimer !== null) window.clearTimeout(abortTimer);
           if (res.ok) {
             const data = await res.json();
             const newest = data?.device?.playlists?.[0];
             if (mounted && newest) {
+              if (mounted) setHydratingMsg(`Syncing ${newest.name || 'playlist'}…`);
               if (data.device?.revision) setLastSyncedRevision(data.device.revision);
               let list: Channel[] = [];
               if (newest.type === 'm3u_url' && newest.url) {
@@ -668,6 +741,10 @@ export const App: React.FC = () => {
                   updatedAt: Date.now(),
                 };
                 await activatePlaylistData(meta, list, nextEpg);
+                if (mounted) {
+                  setShowWizard(false);
+                  setHydrating(false);
+                }
                 return;
               }
             }
@@ -679,7 +756,8 @@ export const App: React.FC = () => {
 
       if (mounted) {
         setActiveView('onboarding');
-        setShowWizard(true);
+        setShowWizard(saved.length === 0);
+        setHydrating(false);
       }
     })();
     return () => {
@@ -1092,6 +1170,8 @@ export const App: React.FC = () => {
     >
       <AppShell
         activeScope={activeScope}
+        hydrating={hydrating}
+        hydratingMsg={hydratingMsg}
         activeView={activeView}
         isFullscreen={isFullscreen}
         osdVisible={osdVisible}

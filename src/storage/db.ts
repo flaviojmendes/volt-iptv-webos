@@ -10,6 +10,36 @@ const STORE_EPG = 'epg';           // key = playlistId, value = Record<string, E
 const LS_SETTINGS = 'volt_iptv_settings_v1';
 const LS_FAVORITES = 'volt_iptv_favorites_v1';
 const LS_HISTORY = 'volt_iptv_history_v1';
+const LS_PLAYLISTS_META = 'volt_iptv_playlists_meta_v1';
+
+function loadCachedPlaylistMetas(): PlaylistMeta[] {
+  try {
+    const raw = localStorage.getItem(LS_PLAYLISTS_META);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedPlaylistMeta(meta: PlaylistMeta): void {
+  try {
+    const existing = loadCachedPlaylistMetas().filter((p) => p.id !== meta.id);
+    localStorage.setItem(LS_PLAYLISTS_META, JSON.stringify([meta, ...existing].slice(0, 12)));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function removeCachedPlaylistMeta(playlistId: string): void {
+  try {
+    const remaining = loadCachedPlaylistMetas().filter((p) => p.id !== playlistId);
+    localStorage.setItem(LS_PLAYLISTS_META, JSON.stringify(remaining));
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   autoPlayPreview: true,
@@ -89,6 +119,7 @@ export async function savePlaylistBundle(
   epgMap: Record<string, EpgProgram[]>
 ): Promise<void> {
   memPlaylists.set(meta.id, meta);
+  saveCachedPlaylistMeta(meta);
 
   const db = await openDB();
   if (!db) {
@@ -118,10 +149,19 @@ export async function savePlaylistBundle(
   });
 }
 
+function mergePlaylistMetas(primary: PlaylistMeta[], secondary: PlaylistMeta[]): PlaylistMeta[] {
+  const byId = new Map<string, PlaylistMeta>();
+  for (const p of secondary) byId.set(p.id, p);
+  for (const p of primary) byId.set(p.id, p);
+  return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 export async function listPlaylists(): Promise<PlaylistMeta[]> {
+  const cachedLs = loadCachedPlaylistMetas();
+  const memList = Array.from(memPlaylists.values());
   const db = await openDB();
   if (!db) {
-    return Array.from(memPlaylists.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+    return mergePlaylistMetas(memList, cachedLs);
   }
 
   return new Promise((resolve) => {
@@ -130,12 +170,11 @@ export async function listPlaylists(): Promise<PlaylistMeta[]> {
       const req = tx.objectStore(STORE_PLAYLISTS).getAll();
       req.onsuccess = () => {
         const items = (req.result as PlaylistMeta[]) || [];
-        items.sort((a, b) => b.updatedAt - a.updatedAt);
-        resolve(items);
+        resolve(mergePlaylistMetas(items, cachedLs));
       };
-      req.onerror = () => resolve(Array.from(memPlaylists.values()));
+      req.onerror = () => resolve(mergePlaylistMetas(memList, cachedLs));
     } catch {
-      resolve(Array.from(memPlaylists.values()));
+      resolve(mergePlaylistMetas(memList, cachedLs));
     }
   });
 }
@@ -186,6 +225,7 @@ export async function loadPlaylistEpg(
 
 export async function deletePlaylistBundle(playlistId: string): Promise<void> {
   memPlaylists.delete(playlistId);
+  removeCachedPlaylistMeta(playlistId);
   clearFallbackData(playlistId);
 
   const db = await openDB();
