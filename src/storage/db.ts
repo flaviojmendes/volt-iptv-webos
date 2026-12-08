@@ -59,6 +59,14 @@ function openDB(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise((resolve) => {
+    let settled = false;
+    const done = (db: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(db);
+    };
+    const timer = window.setTimeout(() => done(null), 5000);
     try {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = () => {
@@ -73,10 +81,11 @@ function openDB(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_EPG);
         }
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
+      request.onsuccess = () => done(request.result);
+      request.onerror = () => done(null);
+      request.onblocked = () => done(null);
     } catch {
-      resolve(null);
+      done(null);
     }
   });
 
@@ -128,23 +137,32 @@ export async function savePlaylistBundle(
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishOk = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      clearFallbackData();
+      resolve();
+    };
+    const finishErr = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      setFallbackData(meta.id, channels, epgMap);
+      reject(err);
+    };
+    const timer = window.setTimeout(() => finishErr(new Error('IndexedDB write timeout')), 12000);
     try {
       const tx = db.transaction([STORE_PLAYLISTS, STORE_CHANNELS, STORE_EPG], 'readwrite');
       tx.objectStore(STORE_PLAYLISTS).put(meta);
       tx.objectStore(STORE_CHANNELS).put(channels, meta.id);
       tx.objectStore(STORE_EPG).put(epgMap, meta.id);
-      tx.oncomplete = () => {
-        // IndexedDB persisted safely — release any duplicate in-memory fallback reference
-        clearFallbackData();
-        resolve();
-      };
-      tx.onerror = () => {
-        setFallbackData(meta.id, channels, epgMap);
-        reject(tx.error);
-      };
+      tx.oncomplete = finishOk;
+      tx.onerror = () => finishErr(tx.error);
+      tx.onabort = () => finishErr(tx.error || new Error('IndexedDB transaction aborted'));
     } catch (err) {
-      setFallbackData(meta.id, channels, epgMap);
-      reject(err);
+      finishErr(err);
     }
   });
 }
@@ -187,15 +205,22 @@ export async function loadPlaylistChannels(playlistId: string): Promise<Channel[
   if (!db) return [];
 
   return new Promise((resolve) => {
+    let settled = false;
+    const done = (val: Channel[]) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => done([]), 8000);
     try {
       const tx = db.transaction(STORE_CHANNELS, 'readonly');
       const req = tx.objectStore(STORE_CHANNELS).get(playlistId);
-      req.onsuccess = () => {
-        resolve((req.result as Channel[]) || []);
-      };
-      req.onerror = () => resolve([]);
+      req.onsuccess = () => done((req.result as Channel[]) || []);
+      req.onerror = () => done([]);
+      tx.onabort = () => done([]);
     } catch {
-      resolve([]);
+      done([]);
     }
   });
 }
@@ -210,15 +235,22 @@ export async function loadPlaylistEpg(
   if (!db) return {};
 
   return new Promise((resolve) => {
+    let settled = false;
+    const done = (val: Record<string, EpgProgram[]>) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => done({}), 5000);
     try {
       const tx = db.transaction(STORE_EPG, 'readonly');
       const req = tx.objectStore(STORE_EPG).get(playlistId);
-      req.onsuccess = () => {
-        resolve((req.result as Record<string, EpgProgram[]>) || {});
-      };
-      req.onerror = () => resolve({});
+      req.onsuccess = () => done((req.result as Record<string, EpgProgram[]>) || {});
+      req.onerror = () => done({});
+      tx.onabort = () => done({});
     } catch {
-      resolve({});
+      done({});
     }
   });
 }

@@ -487,13 +487,8 @@ export const App: React.FC = () => {
 
   const activatePlaylistData = useCallback(
     async (meta: PlaylistMeta, list: Channel[], epg: Record<string, EpgProgram[]>) => {
-      try {
-        await savePlaylistBundle(meta, list, epg);
-      } catch {
-        // Keep working in-memory even if TV IndexedDB quota is tight on huge playlists
-      }
-      const updatedList = await listPlaylists();
-      setPlaylists(updatedList.length > 0 ? updatedList : [meta]);
+      // Render Live TV immediately without blocking on slow TV IndexedDB disk writes for 300K+ rows
+      setPlaylists((prev) => [meta, ...prev.filter((p) => p.id !== meta.id)]);
       setChannels(list);
       setEpgMap(epg);
       const firstLive = list.find((c) => c.kind === 'live') || list[0] || null;
@@ -508,15 +503,31 @@ export const App: React.FC = () => {
       setIsFullscreen(false);
       setPlaylistError(null);
       showToast(`Loaded ${meta.name} (${list.length.toLocaleString()} items)`);
+
+      // Persist asynchronously in background
+      savePlaylistBundle(meta, list, epg)
+        .then(() => listPlaylists())
+        .then((updatedList) => {
+          if (updatedList.length > 0) setPlaylists(updatedList);
+        })
+        .catch(() => {
+          // Keep working in-memory even if TV IndexedDB quota is tight on huge playlists
+        });
     },
     [showToast]
   );
 
-  // Hydrate saved playlists from IndexedDB on boot + auto-upgrade v4 (m3u_plus + live/movie/series)
+  // Hydrate saved playlists from IndexedDB on boot + auto-upgrade v5 (m3u_plus + curated categories)
   useEffect(() => {
     let mounted = true;
+    // Hard safety watchdog so the splash screen can NEVER hang indefinitely on any TV
+    const watchdog = window.setTimeout(() => {
+      if (mounted) setHydrating(false);
+    }, 10000);
+
     (async () => {
-      const allSaved = await listPlaylists();
+      try {
+        const allSaved = await listPlaylists();
       const isValidSource = (s: string) => s === 'm3u_url' || s === 'm3u_text' || s === 'xtream';
       const obsolete = allSaved.filter((p) => !isValidSource(p.sourceType));
       if (obsolete.length > 0) {
@@ -564,15 +575,11 @@ export const App: React.FC = () => {
             if (mounted && chList.length > 0) {
               const liveOnly = chList.filter((c) => c.kind === 'live');
               epg = generateEpgForChannels(liveOnly, 200);
-              try {
-                await savePlaylistBundle(
-                  { ...activeMeta, channelCount: chList.length, updatedAt: Date.now() },
-                  chList,
-                  epg
-                );
-              } catch {
-                // Non-fatal on tight TV storage quota
-              }
+              savePlaylistBundle(
+                { ...activeMeta, channelCount: chList.length, updatedAt: Date.now() },
+                chList,
+                epg
+              ).catch(() => {});
             }
           } catch {
             // Fall through to cloud sync check if remote server unreachable
@@ -585,17 +592,6 @@ export const App: React.FC = () => {
           const hadJunkGroups = hasLegacyJunkGroups(chList);
           if (hadJunkGroups) {
             chList = reclassifyCachedChannels(chList);
-            if (activeMeta) {
-              try {
-                await savePlaylistBundle(
-                  { ...activeMeta, channelCount: chList.length, updatedAt: Date.now() },
-                  chList,
-                  epg
-                );
-              } catch {
-                // Non-fatal on tight TV storage quota
-              }
-            }
           }
 
           setChannels(chList);
@@ -608,6 +604,15 @@ export const App: React.FC = () => {
           setActiveView('live');
           setShowWizard(false);
           setHydrating(false);
+
+          // Persist reclassified playlist in background — NEVER block UI hydration on IndexedDB write!
+          if (hadJunkGroups && activeMeta) {
+            savePlaylistBundle(
+              { ...activeMeta, channelCount: chList.length, updatedAt: Date.now() },
+              chList,
+              epg
+            ).catch(() => {});
+          }
 
           // Auto-upgrade cached playlist once to v5 (m3u_plus + m3u8 + real provider categories/posters)
           const distinctGroups = new Set(
@@ -779,9 +784,19 @@ export const App: React.FC = () => {
         setShowWizard(saved.length === 0);
         setHydrating(false);
       }
+      } catch {
+        if (mounted) {
+          setActiveView('onboarding');
+          setHydrating(false);
+        }
+      } finally {
+        window.clearTimeout(watchdog);
+        if (mounted) setHydrating(false);
+      }
     })();
     return () => {
       mounted = false;
+      window.clearTimeout(watchdog);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
