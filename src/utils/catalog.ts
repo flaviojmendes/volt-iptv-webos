@@ -82,7 +82,7 @@ const RE_RELIGIOUS =
 const RE_OPEN_BR =
   /\b(?:globo|rpc|eptv|rbs|nsctv|tv\s*mirante|tv\s*bahia|tv\s*anhanguera|tv\s*verdes|tv\s*di[aá]rio|tv\s*tribuna|tv\s*vanguarda|tv\s*liberal|tv\s*amazonas|tv\s*clube|tv\s*tem|tv\s*centro|inter\s*tv|record(?:tv)?|sbt|band(?:eirantes)?|redetv|rede\s*tv|cultura|tv\s*brasil|futura|gazeta|rede\s*brasil|rede\s*minas|rede\s*fam[ií]lia|rede\s*mais\s*fam[ií]lia|rbatv|cnt|catve|amazon\s*sat|com\s*brasil|brtvmax|istv|tbc|tv\s*acr[ií]tica|tv\s*candides|tv\s*litoral|tv\s*meio\s*norte|tv\s*metropole|tv\s*pampa|tv\s*paran[aá]|tv\s*rio\s*preto|tve)\b/i;
 
-const RE_SEPARATOR_TITLE = /^(?:#{3,}|={3,}|-{4,}|\*{3,})/;
+const RE_SEPARATOR_TITLE = /^(?:#{3,}|={3,}|-{4,}|\*{3,}|\[[^\]]{1,28}\]$|[►▶★☆•▪▸♦◆|_=\-\s]{2,}$)/;
 
 /**
  * Curated priority order for Live TV categories so Brazilian & thematic channels appear
@@ -153,18 +153,32 @@ export function isSeparatorTitle(name: string): boolean {
 }
 
 const EP_PATTERNS: readonly RegExp[] = [
-  /^(.*?)[\s\-–—:|]*\b[ST](\d{1,2})\s*[.\-_x]?\s*E(\d{1,3})\b/i,
-  /^(.*?)[\s\-–—:|]*\bTemp(?:orada)?\.?\s*(\d{1,2})\s*[\-–—\s]*Ep(?:is[oó]dio)?\.?\s*(\d{1,3})\b/i,
-  /^(.*?)[\s\-–—:|]*\b(\d{1,2})x(\d{1,3})\b/i,
+  // Standard S01E02, S01 E02, T01E02, S23E1180 (up to 4-digit anime/novela episodes)
+  /^(.*?)[\s\-–—:|/]*\b[ST](\d{1,2})\s*[.\-_x/·|]?\s*E(\d{1,4})\b/i,
+  // "1ª Temporada Ep 02" / "Temp 1 Ep 02" / "Temporada 01 - Episódio 05"
+  /^(.*?)[\s\-–—:|/]*\bTemp(?:orada)?\.?\s*(\d{1,2})\s*[\-–—\s,:|/]*Ep(?:is[oó]dio)?\.?\s*(\d{1,4})\b/i,
+  /^(.*?)[\s\-–—:|/]*\b(\d{1,2})[ªaº°]?\s*Temp(?:orada)?\.?\s*[\-–—\s,:|/]*Ep(?:is[oó]dio)?\.?\s*(\d{1,4})\b/i,
+  // "1x04" / "12x105"
+  /^(.*?)[\s\-–—:|/]*\b(\d{1,2})x(\d{1,4})\b/i,
 ];
 
-const TRAILING_SEP_RE = /[\s\-–—:|/]+$/;
+// Single-season / no-season-prefix episode patterns (used on /series/ items or explicit Ep/Cap tags)
+const SINGLE_SEASON_EP_PATTERNS: readonly RegExp[] = [
+  /^(.*?)[\s\-–—:|/]*\b(?:Ep(?:is[oó]dio)?|Cap(?:[ií]tulo)?|Part(?:e)?)\.?\s*#?(\d{1,4})\b/i,
+  /^(.*?)[\s\-–—:|/]+\bE(\d{1,4})\b/i,
+  /^(.*?)\s*[\-–—:|#]\s*(\d{1,4})(?:\s*[\[(](?:19|20)\d{2}[\])])?\s*$/,
+];
+
+const TRAILING_SEP_RE = /[\s\-–—:|/·]+$/;
 const SUB_TAG_RE = /\[L\]|\bLEG\b/i;
-const TAG_STRIP_RE = /\s*\[(?:L|LEG|DUB|DUBLADO|LEGENDADO)\]\s*/gi;
-const YEAR_PAREN_RE = /\((\d{4})\)/;
-const YEAR_PAREN_STRIP_RE = /\s*\(\d{4}\)\s*/g;
+const TAG_STRIP_RE =
+  /\s*\[(?:L|LEG|DUB|DUBLADO|LEGENDADO|4K|UHD|FHD|HD|SD|H265|HEVC|DUAL|MULTI|NACIONAL|HDR|DV|1080P|720P|2160P|CAM|TS)\]\s*/gi;
+const TRAILING_QUALITY_RE = /\s+(?:4K|UHD|FHD|HD|SD|H265|HEVC|LEG|DUB|DUBLADO|LEGENDADO)\s*$/i;
+const YEAR_PAREN_RE = /[\[(](19\d{2}|20\d{2})[\])]/;
+const YEAR_PAREN_STRIP_RE = /\s*[\[(](?:19\d{2}|20\d{2})[\])]\s*/g;
 const YEAR_ANY_RE = /\((19\d{2}|20\d{2})\)|\[(19\d{2}|20\d{2})\]/;
 const DIGITS_ONLY_RE = /^\d+$/;
+const GENERIC_LOGO_RE = /(?:flag|country|default|placeholder|no[-_]?image|blank)/i;
 
 // Bounded memoization caches to avoid repeating work across 300K+ items with ~20-100 distinct groups
 const cleanGroupCache = new Map<string, string>();
@@ -362,10 +376,31 @@ export function reclassifyCachedChannels(channels: Channel[]): Channel[] {
   return result;
 }
 
+function cleanShowTitleBase(raw: string): { title: string; year?: string } {
+  let showTitle = (raw || '').replace(TRAILING_SEP_RE, '').trim();
+  if (showTitle.indexOf('[') !== -1) {
+    showTitle = showTitle.replace(TAG_STRIP_RE, ' ').trim();
+  }
+  let year: string | undefined;
+  if (showTitle.indexOf('(') !== -1 || showTitle.indexOf('[') !== -1) {
+    const yearMatch = showTitle.match(YEAR_PAREN_RE);
+    if (yearMatch) {
+      year = yearMatch[1];
+      showTitle = showTitle.replace(YEAR_PAREN_STRIP_RE, ' ').trim();
+    }
+  }
+  showTitle = showTitle.replace(TRAILING_QUALITY_RE, '').replace(TRAILING_SEP_RE, '').trim();
+  return { title: showTitle, year };
+}
+
 /**
  * Extracts season, episode, clean show title, and optional year from common IPTV episode naming.
+ * Set `allowSingleSeasonFallback = true` when the item is already known to be a series episode.
  */
-export function parseEpisodeMetadata(rawName: string): {
+export function parseEpisodeMetadata(
+  rawName: string,
+  allowSingleSeasonFallback = false
+): {
   showTitle: string;
   season: number;
   episode: number;
@@ -378,23 +413,27 @@ export function parseEpisodeMetadata(rawName: string): {
   for (let i = 0; i < EP_PATTERNS.length; i++) {
     const m = name.match(EP_PATTERNS[i]);
     if (m) {
-      let showTitle = (m[1] || '').replace(TRAILING_SEP_RE, '').trim();
-      const isSubtitled = SUB_TAG_RE.test(showTitle) || SUB_TAG_RE.test(name);
-      if (showTitle.indexOf('[') !== -1) {
-        showTitle = showTitle.replace(TAG_STRIP_RE, ' ').trim();
-      }
-      let year: string | undefined;
-      if (showTitle.indexOf('(') !== -1) {
-        const yearMatch = showTitle.match(YEAR_PAREN_RE);
-        if (yearMatch) {
-          year = yearMatch[1];
-          showTitle = showTitle.replace(YEAR_PAREN_STRIP_RE, ' ').trim();
-        }
-      }
-      if (!showTitle) showTitle = name;
+      const isSubtitled = SUB_TAG_RE.test(m[1] || '') || SUB_TAG_RE.test(name);
+      const cleaned = cleanShowTitleBase(m[1] || '');
+      const showTitle = cleaned.title || name;
+      const year = cleaned.year || extractYearFromTitle(name);
       const season = Math.max(1, parseInt(m[2], 10) || 1);
       const episode = Math.max(1, parseInt(m[3], 10) || 1);
       return { showTitle, season, episode, year, isSubtitled };
+    }
+  }
+
+  // Also check explicit "Episódio 01 / Cap 01 / E01" or trailing "- 01" when known to be a series
+  const limit = allowSingleSeasonFallback ? SINGLE_SEASON_EP_PATTERNS.length : 1;
+  for (let i = 0; i < limit; i++) {
+    const m = name.match(SINGLE_SEASON_EP_PATTERNS[i]);
+    if (m && (m[1] || '').trim().length >= 2) {
+      const isSubtitled = SUB_TAG_RE.test(m[1] || '') || SUB_TAG_RE.test(name);
+      const cleaned = cleanShowTitleBase(m[1] || '');
+      const showTitle = cleaned.title || name;
+      const year = cleaned.year || extractYearFromTitle(name);
+      const episode = Math.max(1, parseInt(m[2], 10) || 1);
+      return { showTitle, season: 1, episode, year, isSubtitled };
     }
   }
 
@@ -467,70 +506,90 @@ export function buildCleanGroups(items: Channel[], kind: ContentKind): {
 
 /**
  * Ultra-fast zero-retention counter for unique TV Series shows.
- * Allows TopNavBar & Onboarding to display accurate show counts on boot
- * without building 294,000+ SeriesEpisode wrapper objects until the user opens Series or Search.
  */
 export function countUniqueSeriesShows(seriesChannels: Channel[]): number {
   if (seriesChannels.length === 0) return 0;
   const seen = new Set<string>();
+  const seenLogos = new Set<string>();
   for (let i = 0; i < seriesChannels.length; i++) {
     const ch = seriesChannels[i];
-    const title = ch.seriesName || ch.name;
-    seen.add(title.toLowerCase());
+    if (isSeparatorTitle(ch.name)) continue;
+    if (ch.logo && ch.logo.length > 24 && !GENERIC_LOGO_RE.test(ch.logo)) {
+      if (seenLogos.has(ch.logo)) continue;
+      seenLogos.add(ch.logo);
+    }
+    const base = ch.seriesName || cleanShowTitleBase(ch.name).title || ch.name;
+    seen.add(base.toLowerCase());
   }
   return seen.size;
 }
 
-/**
- * Aggregates flat IPTV series episodes into structured Shows -> Seasons -> Episodes.
- * Reuses pre-parsed `ch.seriesName / season / episode` metadata and caches normalized keys
- * per unique show title & group (cuts 294K normalizations down to ~9.5K).
- */
-export function buildSeriesCatalog(seriesChannels: Channel[]): {
-  shows: SeriesShow[];
-  groups: GroupSummary[];
-} {
-  const showMap = new Map<
-    string,
-    {
-      id: string;
-      title: string;
-      group: string;
-      groupKey: string;
-      logo?: string;
-      year?: string;
-      seasonsMap: Map<number, SeriesEpisode[]>;
-      firstChannel: Channel;
-    }
-  >();
+interface InternalShowBuilder {
+  id: string;
+  title: string;
+  group: string;
+  groupKey: string;
+  logo?: string;
+  year?: string;
+  seasonsMap: Map<number, SeriesEpisode[]>;
+  firstChannel: Channel;
+}
+
+function createSeriesAccumulator() {
+  const showMap = new Map<string, InternalShowBuilder>();
   const showOrder: string[] = [];
   const titleKeyCache = new Map<string, string>();
+  const logoToShowKey = new Map<string, string>();
   const groupInfoCache = new Map<string, { label: string; key: string }>();
 
-  for (let i = 0; i < seriesChannels.length; i++) {
-    const ch = seriesChannels[i];
+  const addEpisode = (ch: Channel) => {
+    if (isSeparatorTitle(ch.name)) return;
 
     let showTitle: string;
     let seasonNum: number;
     let epNum: number;
+    let hadExplicitEp = false;
     let year = ch.year;
 
     if (ch.seriesName !== undefined && ch.season !== undefined && ch.episode !== undefined) {
-      showTitle = ch.seriesName;
+      const cleaned = cleanShowTitleBase(ch.seriesName);
+      showTitle = cleaned.title || ch.seriesName;
+      if (!year && cleaned.year) year = cleaned.year;
       seasonNum = ch.season;
       epNum = ch.episode;
+      hadExplicitEp = true;
     } else {
-      const parsed = parseEpisodeMetadata(ch.name);
-      showTitle = (ch.seriesName || parsed?.showTitle || ch.name).trim();
-      seasonNum = ch.season ?? parsed?.season ?? 1;
-      epNum = ch.episode ?? parsed?.episode ?? 1;
-      if (!year) year = parsed?.year || extractYearFromTitle(ch.name);
+      const parsed = parseEpisodeMetadata(ch.name, true);
+      if (parsed) {
+        showTitle = parsed.showTitle;
+        seasonNum = ch.season ?? parsed.season;
+        epNum = ch.episode ?? parsed.episode;
+        if (!year) year = parsed.year;
+        hadExplicitEp = true;
+      } else {
+        const cleaned = cleanShowTitleBase(ch.name);
+        showTitle = cleaned.title || ch.name.trim();
+        if (!year) year = cleaned.year || extractYearFromTitle(ch.name);
+        seasonNum = ch.season ?? 1;
+        epNum = ch.episode ?? 1;
+      }
     }
 
     let showKey = titleKeyCache.get(showTitle);
     if (showKey === undefined) {
       showKey = normalizeText(showTitle) || `show-${ch.id}`;
       titleKeyCache.set(showTitle, showKey);
+    }
+
+    // Poster-based condensation: in m3u_plus playlists, all episodes of a show share the exact same
+    // TMDB poster URL even when episode titles differ (prevents duplicate show cards like "Toc Toc" x6!)
+    const validPoster =
+      ch.logo && ch.logo.length > 24 && !GENERIC_LOGO_RE.test(ch.logo) ? ch.logo : undefined;
+    if (!showMap.has(showKey) && validPoster) {
+      const existingByLogo = logoToShowKey.get(validPoster);
+      if (existingByLogo && showMap.has(existingByLogo)) {
+        showKey = existingByLogo;
+      }
     }
 
     let entry = showMap.get(showKey);
@@ -555,9 +614,21 @@ export function buildSeriesCatalog(seriesChannels: Channel[]): {
       };
       showMap.set(showKey, entry);
       showOrder.push(showKey);
+      if (validPoster && !logoToShowKey.has(validPoster)) {
+        logoToShowKey.set(validPoster, showKey);
+      }
     } else {
-      if (!entry.logo && ch.logo) entry.logo = ch.logo;
+      if (!entry.logo && ch.logo) {
+        entry.logo = ch.logo;
+        if (validPoster && !logoToShowKey.has(validPoster)) {
+          logoToShowKey.set(validPoster, showKey);
+        }
+      }
       if (!entry.year && year) entry.year = year;
+      // Prefer shorter clean title when condensing poster-matched episodes
+      if (showTitle.length >= 2 && showTitle.length < entry.title.length) {
+        entry.title = showTitle;
+      }
     }
 
     let epList = entry.seasonsMap.get(seasonNum);
@@ -565,61 +636,107 @@ export function buildSeriesCatalog(seriesChannels: Channel[]): {
       epList = [];
       entry.seasonsMap.set(seasonNum, epList);
     }
+
+    // If condensed episodes didn't have an explicit episode number, number them sequentially (1, 2, 3...)
+    const finalEpNum = !hadExplicitEp && epList.length > 0 ? epList.length + 1 : epNum;
+
     epList.push({
       channel: ch,
       season: seasonNum,
-      episode: epNum,
-      episodeLabel: getInternedEpisodeLabel(seasonNum, epNum),
+      episode: finalEpNum,
+      episodeLabel: getInternedEpisodeLabel(seasonNum, finalEpNum),
     });
-  }
+  };
 
-  const groupOrder: string[] = [];
-  const groupLabels = new Map<string, string>();
-  const groupCounts = new Map<string, number>();
+  const finalize = (): { shows: SeriesShow[]; groups: GroupSummary[] } => {
+    const groupOrder: string[] = [];
+    const groupLabels = new Map<string, string>();
+    const groupCounts = new Map<string, number>();
 
-  const shows: SeriesShow[] = new Array(showOrder.length);
+    const shows: SeriesShow[] = new Array(showOrder.length);
 
-  for (let i = 0; i < showOrder.length; i++) {
-    const entry = showMap.get(showOrder[i])!;
-    const seasons: SeriesSeason[] = Array.from(entry.seasonsMap.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([seasonNumber, eps]) => {
-        if (eps.length > 1) eps.sort((a, b) => a.episode - b.episode);
-        return { seasonNumber, episodes: eps };
-      });
+    for (let i = 0; i < showOrder.length; i++) {
+      const entry = showMap.get(showOrder[i])!;
+      const seasons: SeriesSeason[] = Array.from(entry.seasonsMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([seasonNumber, eps]) => {
+          if (eps.length > 1) eps.sort((a, b) => a.episode - b.episode);
+          return { seasonNumber, episodes: eps };
+        });
 
-    let totalEpisodes = 0;
-    for (let s = 0; s < seasons.length; s++) {
-      totalEpisodes += seasons[s].episodes.length;
+      let totalEpisodes = 0;
+      for (let s = 0; s < seasons.length; s++) {
+        totalEpisodes += seasons[s].episodes.length;
+      }
+
+      if (!groupLabels.has(entry.groupKey)) {
+        groupOrder.push(entry.groupKey);
+        groupLabels.set(entry.groupKey, entry.group);
+        groupCounts.set(entry.groupKey, 1);
+      } else {
+        groupCounts.set(entry.groupKey, (groupCounts.get(entry.groupKey) || 0) + 1);
+      }
+
+      shows[i] = {
+        id: entry.id,
+        title: entry.title,
+        group: entry.group,
+        logo: entry.logo,
+        year: entry.year,
+        seasons,
+        totalEpisodes,
+        firstChannel: seasons[0]?.episodes[0]?.channel || entry.firstChannel,
+      };
     }
 
-    if (!groupLabels.has(entry.groupKey)) {
-      groupOrder.push(entry.groupKey);
-      groupLabels.set(entry.groupKey, entry.group);
-      groupCounts.set(entry.groupKey, 1);
-    } else {
-      groupCounts.set(entry.groupKey, (groupCounts.get(entry.groupKey) || 0) + 1);
-    }
+    const groups: GroupSummary[] = groupOrder.map((k) => ({
+      id: k,
+      label: groupLabels.get(k) || 'Series',
+      count: groupCounts.get(k) || 0,
+    }));
 
-    shows[i] = {
-      id: entry.id,
-      title: entry.title,
-      group: entry.group,
-      logo: entry.logo,
-      year: entry.year,
-      seasons,
-      totalEpisodes,
-      firstChannel: seasons[0]?.episodes[0]?.channel || entry.firstChannel,
-    };
+    return { shows, groups };
+  };
+
+  return { addEpisode, finalize };
+}
+
+/**
+ * Aggregates flat IPTV series episodes into structured Shows -> Seasons -> Episodes.
+ */
+export function buildSeriesCatalog(seriesChannels: Channel[]): {
+  shows: SeriesShow[];
+  groups: GroupSummary[];
+} {
+  const acc = createSeriesAccumulator();
+  for (let i = 0; i < seriesChannels.length; i++) {
+    acc.addEpisode(seriesChannels[i]);
   }
+  return acc.finalize();
+}
 
-  const groups: GroupSummary[] = groupOrder.map((k) => ({
-    id: k,
-    label: groupLabels.get(k) || 'Series',
-    count: groupCounts.get(k) || 0,
-  }));
-
-  return { shows, groups };
+/**
+ * Non-blocking chunked Series catalog builder that yields to the UI thread every ~15K episodes
+ * so switching to the Series tab on a 350,000-episode playlist NEVER freezes the TV screen.
+ */
+export async function buildSeriesCatalogAsync(
+  seriesChannels: Channel[],
+  isCancelled: () => boolean
+): Promise<{ shows: SeriesShow[]; groups: GroupSummary[] } | null> {
+  const acc = createSeriesAccumulator();
+  const CHUNK = 15000;
+  for (let i = 0; i < seriesChannels.length; i += CHUNK) {
+    if (isCancelled()) return null;
+    const end = Math.min(seriesChannels.length, i + CHUNK);
+    for (let j = i; j < end; j++) {
+      acc.addEpisode(seriesChannels[j]);
+    }
+    if (end < seriesChannels.length) {
+      await new Promise<void>((r) => window.setTimeout(r, 0));
+    }
+  }
+  if (isCancelled()) return null;
+  return acc.finalize();
 }
 
 // ============================================================================
@@ -702,6 +819,78 @@ export function buildSearchIndex(channels: Channel[], shows: SeriesShow[]): Sear
     });
   }
 
+  return entries;
+}
+
+/**
+ * Non-blocking chunked search index builder so opening Search on 400K+ playlists never freezes UI.
+ */
+export async function buildSearchIndexAsync(
+  channels: Channel[],
+  shows: SeriesShow[],
+  isCancelled: () => boolean
+): Promise<SearchIndexEntry[] | null> {
+  const entries: SearchIndexEntry[] = [];
+  const groupNormCache = new Map<string, { clean: string; norm: string }>();
+
+  const getGroupNorm = (rawGroup: string, kind: ContentKind) => {
+    const k = `${kind}|${rawGroup || ''}`;
+    let cached = groupNormCache.get(k);
+    if (!cached) {
+      const clean = cleanGroupLabel(rawGroup, kind);
+      cached = { clean, norm: normalizeText(clean) };
+      groupNormCache.set(k, cached);
+    }
+    return cached;
+  };
+
+  const CHUNK = 10000;
+  for (let i = 0; i < channels.length; i += CHUNK) {
+    if (isCancelled()) return null;
+    const end = Math.min(channels.length, i + CHUNK);
+    for (let j = i; j < end; j++) {
+      const ch = channels[j];
+      if (ch.kind === 'series' || isSeparatorTitle(ch.name)) continue;
+      const grp = getGroupNorm(ch.group, ch.kind);
+      entries.push({
+        kind: ch.kind,
+        id: ch.id,
+        title: ch.name,
+        group: grp.clean,
+        numberStr: ch.kind === 'live' ? String(ch.number) : '',
+        normTitle: normalizeText(ch.name),
+        normGroup: grp.norm,
+        channel: ch,
+      });
+    }
+    if (end < channels.length) {
+      await new Promise<void>((r) => window.setTimeout(r, 0));
+    }
+  }
+
+  for (let i = 0; i < shows.length; i += CHUNK) {
+    if (isCancelled()) return null;
+    const end = Math.min(shows.length, i + CHUNK);
+    for (let j = i; j < end; j++) {
+      const show = shows[j];
+      const grp = getGroupNorm(show.group, 'series');
+      entries.push({
+        kind: 'series',
+        id: show.id,
+        title: show.title,
+        group: show.group,
+        numberStr: '',
+        normTitle: normalizeText(show.title),
+        normGroup: grp.norm,
+        show,
+      });
+    }
+    if (end < shows.length) {
+      await new Promise<void>((r) => window.setTimeout(r, 0));
+    }
+  }
+
+  if (isCancelled()) return null;
   return entries;
 }
 

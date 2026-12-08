@@ -174,7 +174,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
     }
     debounceTimerRef.current = window.setTimeout(() => {
       setPreviewChannel(ch);
-    }, 450);
+    }, 600);
   }, []);
 
   useEffect(() => {

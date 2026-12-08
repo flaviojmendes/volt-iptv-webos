@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Channel, SeriesEpisode, SeriesShow } from '../types/iptv';
+import { Channel, SeriesEpisode, SeriesShow, WatchProgressEntry } from '../types/iptv';
 import { GroupSummary, normalizeText } from '../utils/catalog';
+import { formatPlaybackTime, formatTimeLeft } from '../storage/db';
 import { BrutalButton } from '../components/BrutalUI';
 import { TrailerPreview } from '../components/TrailerPreview';
 import { CatalogItem, CatalogRail, NetflixCatalog } from '../components/NetflixCatalog';
@@ -9,25 +10,29 @@ import { useFocusable, useSpatialNavigation } from '../navigation/SpatialNavigat
 interface SeriesViewProps {
   shows: SeriesShow[];
   groups: GroupSummary[];
+  isLoadingShows?: boolean;
   selectedShow: SeriesShow | null;
   favoritesSet: Set<string>;
+  watchProgress: WatchProgressEntry[];
   onSelectShow: (show: SeriesShow | null) => void;
   onPlayEpisode: (episodeChannel: Channel) => void;
+  onStartOverEpisode: (episodeChannel: Channel) => void;
   onToggleFavorite: (channel: Channel) => void;
   scope?: string;
 }
 
 const RAIL_ITEM_CAP = 36;
 const MAX_GROUP_RAILS = 16;
-const EP_PREVIEW_DELAY_MS = 700;
+const EP_PREVIEW_DELAY_MS = 850;
 
 // ============================================================================
-// NETFLIX-STYLE EPISODE CARD WITH INLINE THUMBNAIL-TO-TRAILER PREVIEW
+// NETFLIX-STYLE EPISODE CARD WITH INLINE THUMBNAIL-TO-TRAILER & RESUME BAR
 // ============================================================================
 
 interface EpisodeCardProps {
   episode: SeriesEpisode;
   showLogo?: string;
+  progress?: WatchProgressEntry;
   scope: string;
   isTrailerActive: boolean;
   previewMuted: boolean;
@@ -41,6 +46,7 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
   ({
     episode,
     showLogo,
+    progress,
     scope,
     isTrailerActive,
     previewMuted,
@@ -143,6 +149,15 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
               ▶
             </span>
           </div>
+
+          {progress && progress.progressPct > 0 && (
+            <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25 z-20 pointer-events-none">
+              <div
+                className="h-full bg-volt"
+                style={{ width: `${Math.min(100, Math.max(3, Math.round(progress.progressPct)))}%` }}
+              />
+            </div>
+          )}
         </div>
 
         {/* Episode Metadata */}
@@ -160,8 +175,17 @@ const EpisodeCard: React.FC<EpisodeCardProps> = React.memo(
           </div>
 
           <div className="mt-2.5 flex items-center justify-between font-tv-mono text-[11px] text-muted">
-            <span>{isTrailerActive && playing ? 'Playing preview…' : 'Hover or focus to preview'}</span>
-            <span className="text-paper/80 group-hover:text-volt">▶ Play</span>
+            {progress ? (
+              <span className="text-volt">
+                Resume {formatPlaybackTime(progress.positionSec)} ·{' '}
+                {formatTimeLeft(progress.positionSec, progress.durationSec)}
+              </span>
+            ) : (
+              <span>{isTrailerActive && playing ? 'Playing preview…' : 'Focus to preview'}</span>
+            )}
+            <span className="text-paper/80 group-hover:text-volt">
+              {progress ? '▶ Resume' : '▶ Play'}
+            </span>
           </div>
         </div>
       </div>
@@ -178,10 +202,13 @@ EpisodeCard.displayName = 'EpisodeCard';
 export const SeriesView: React.FC<SeriesViewProps> = ({
   shows,
   groups,
+  isLoadingShows = false,
   selectedShow,
   favoritesSet,
+  watchProgress,
   onSelectShow,
   onPlayEpisode,
+  onStartOverEpisode,
   onToggleFavorite,
   scope = 'root',
 }) => {
@@ -194,6 +221,54 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   const [heroDetailPlaying, setHeroDetailPlaying] = useState(false);
   const detailTimerRef = useRef<number | null>(null);
 
+  // Index series episode progress by channelId, url, and normalized seriesKey
+  const { epProgressById, epProgressByUrl, showProgressByKey } = useMemo(() => {
+    const byId = new Map<string, WatchProgressEntry>();
+    const byUrl = new Map<string, WatchProgressEntry>();
+    const byShowKey = new Map<string, WatchProgressEntry>();
+
+    for (let i = 0; i < watchProgress.length; i++) {
+      const p = watchProgress[i];
+      if (p.kind !== 'series') continue;
+      byId.set(p.channelId, p);
+      if (p.url) byUrl.set(p.url, p);
+      if (p.seriesKey && !byShowKey.has(p.seriesKey)) {
+        byShowKey.set(p.seriesKey, p);
+      }
+    }
+    return { epProgressById: byId, epProgressByUrl: byUrl, showProgressByKey: byShowKey };
+  }, [watchProgress]);
+
+  const findShowResume = useCallback(
+    (show: SeriesShow): { episode: SeriesEpisode; progress: WatchProgressEntry } | null => {
+      let best: { episode: SeriesEpisode; progress: WatchProgressEntry } | null = null;
+      for (let s = 0; s < show.seasons.length; s++) {
+        const eps = show.seasons[s].episodes;
+        for (let e = 0; e < eps.length; e++) {
+          const ep = eps[e];
+          const prog = epProgressById.get(ep.channel.id) || epProgressByUrl.get(ep.channel.url);
+          if (prog && (!best || prog.updatedAt > best.progress.updatedAt)) {
+            best = { episode: ep, progress: prog };
+          }
+        }
+      }
+      if (best) return best;
+
+      // Fallback match by normalized show title + season/episode if playlist reloaded
+      const fallbackProg = showProgressByKey.get(normalizeText(show.title));
+      if (fallbackProg) {
+        const targetSeason =
+          show.seasons.find((s) => s.seasonNumber === fallbackProg.season) || show.seasons[0];
+        const targetEp =
+          targetSeason?.episodes.find((ep) => ep.episode === fallbackProg.episode) ||
+          targetSeason?.episodes[0];
+        if (targetEp) return { episode: targetEp, progress: fallbackProg };
+      }
+      return null;
+    },
+    [epProgressById, epProgressByUrl, showProgressByKey]
+  );
+
   const clearDetailTimer = useCallback(() => {
     if (detailTimerRef.current !== null) {
       window.clearTimeout(detailTimerRef.current);
@@ -204,20 +279,21 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   useEffect(() => {
     clearDetailTimer();
     if (selectedShow) {
-      const firstSeason = selectedShow.seasons[0]?.seasonNumber ?? 1;
-      setSelectedSeasonNum(firstSeason);
+      const resumed = findShowResume(selectedShow);
+      const initialSeason =
+        resumed?.episode.season ?? selectedShow.seasons[0]?.seasonNumber ?? 1;
+      setSelectedSeasonNum(initialSeason);
       setHeroDetailPlaying(false);
       setDetailPreviewTarget(null);
 
-      // Start hero trailer preview for Episode 1 after short settle delay
       detailTimerRef.current = window.setTimeout(() => {
         setDetailPreviewTarget({ mode: 'hero' });
-      }, 900);
+      }, 1100);
 
-      const firstEp = selectedShow.seasons[0]?.episodes[0];
-      if (firstEp) {
+      const targetEp = resumed?.episode || selectedShow.seasons[0]?.episodes[0];
+      if (targetEp) {
         const t = window.setTimeout(
-          () => setFocus(`series-ep-${firstEp.channel.id}`, { scroll: false }),
+          () => setFocus(`series-ep-${targetEp.channel.id}`, { scroll: false }),
           70
         );
         return () => {
@@ -227,7 +303,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
       }
     }
     return clearDetailTimer;
-  }, [selectedShow, setFocus, clearDetailTimer]);
+  }, [selectedShow, setFocus, clearDetailTimer, findShowResume]);
 
   const handleEpisodeHover = useCallback(
     (epId: string) => {
@@ -252,58 +328,75 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     [clearDetailTimer]
   );
 
-  // Stage 1: Map deduplicated SeriesShow[] -> CatalogItem[] for NetflixCatalog
-  const { catalogItems, showById, itemsByGroupKey, multiSeasonShows, newSeries } = useMemo(() => {
-    const items: CatalogItem[] = new Array(shows.length);
-    const byId = new Map<string, SeriesShow>();
-    const byGroup = new Map<string, CatalogItem[]>();
-    const binge: CatalogItem[] = [];
-    const recent: CatalogItem[] = [];
+  // Stage 1: Map deduplicated SeriesShow[] -> CatalogItem[] with Continue Watching resume metadata
+  const { catalogItems, continueWatchingItems, showById, itemsByGroupKey, multiSeasonShows, newSeries } =
+    useMemo(() => {
+      const items: CatalogItem[] = new Array(shows.length);
+      const byId = new Map<string, SeriesShow>();
+      const byGroup = new Map<string, CatalogItem[]>();
+      const cwWithTs: Array<{ item: CatalogItem; updatedAt: number }> = [];
+      const binge: CatalogItem[] = [];
+      const recent: CatalogItem[] = [];
 
-    for (let i = 0; i < shows.length; i++) {
-      const s = shows[i];
-      const gKey = normalizeText(s.group) || 'series';
-      const seasonLabel = `${s.seasons.length} ${s.seasons.length === 1 ? 'Season' : 'Seasons'}`;
-      const yearNum = s.year ? parseInt(s.year, 10) : 0;
+      for (let i = 0; i < shows.length; i++) {
+        const s = shows[i];
+        const gKey = normalizeText(s.group) || 'series';
+        const seasonLabel = `${s.seasons.length} ${s.seasons.length === 1 ? 'Season' : 'Seasons'}`;
+        const yearNum = s.year ? parseInt(s.year, 10) : 0;
+        const resumed = findShowResume(s);
 
-      const item: CatalogItem = {
-        id: s.id,
-        title: s.title,
-        group: s.group,
-        groupId: gKey,
-        logo: s.logo,
-        year: s.year,
-        badge: seasonLabel,
-        metaLine: [seasonLabel, `${s.totalEpisodes} Ep`, s.year].filter(Boolean).join(' · '),
-        channel: s.firstChannel,
-        favoriteId: s.firstChannel.id,
+        const item: CatalogItem = {
+          id: s.id,
+          title: s.title,
+          group: s.group,
+          groupId: gKey,
+          logo: s.logo,
+          year: s.year,
+          badge: resumed ? `RESUME ${resumed.episode.episodeLabel}` : seasonLabel,
+          metaLine: [seasonLabel, `${s.totalEpisodes} Ep`, s.year].filter(Boolean).join(' · '),
+          channel: resumed ? resumed.episode.channel : s.firstChannel,
+          favoriteId: s.firstChannel.id,
+          progressPct: resumed?.progress.progressPct,
+          resumeLabel: resumed
+            ? `${resumed.episode.episodeLabel} · ${formatTimeLeft(
+                resumed.progress.positionSec,
+                resumed.progress.durationSec
+              )}`
+            : undefined,
+        };
+        items[i] = item;
+        byId.set(s.id, s);
+
+        if (resumed) {
+          cwWithTs.push({ item, updatedAt: resumed.progress.updatedAt });
+        }
+
+        let bucket = byGroup.get(gKey);
+        if (!bucket) {
+          bucket = [];
+          byGroup.set(gKey, bucket);
+        }
+        bucket.push(item);
+
+        if (s.seasons.length >= 3 && binge.length < 80) {
+          binge.push(item);
+        }
+        if (yearNum >= 2025 && recent.length < 80) {
+          recent.push(item);
+        }
+      }
+
+      cwWithTs.sort((a, b) => b.updatedAt - a.updatedAt);
+
+      return {
+        catalogItems: items,
+        continueWatchingItems: cwWithTs.map((x) => x.item),
+        showById: byId,
+        itemsByGroupKey: byGroup,
+        multiSeasonShows: binge,
+        newSeries: recent,
       };
-      items[i] = item;
-      byId.set(s.id, s);
-
-      let bucket = byGroup.get(gKey);
-      if (!bucket) {
-        bucket = [];
-        byGroup.set(gKey, bucket);
-      }
-      bucket.push(item);
-
-      if (s.seasons.length >= 3 && binge.length < 120) {
-        binge.push(item);
-      }
-      if (yearNum >= 2025 && recent.length < 120) {
-        recent.push(item);
-      }
-    }
-
-    return {
-      catalogItems: items,
-      showById: byId,
-      itemsByGroupKey: byGroup,
-      multiSeasonShows: binge,
-      newSeries: recent,
-    };
-  }, [shows]);
+    }, [shows, findShowResume]);
 
   const favoriteItems = useMemo(() => {
     if (favoritesSet.size === 0) return [] as CatalogItem[];
@@ -312,6 +405,16 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
 
   const rails = useMemo<CatalogRail[]>(() => {
     const list: CatalogRail[] = [];
+
+    if (continueWatchingItems.length > 0) {
+      list.push({
+        id: 'series-rail-continue',
+        title: 'Continue Watching',
+        totalCount: continueWatchingItems.length,
+        items: continueWatchingItems.slice(0, RAIL_ITEM_CAP),
+        seeAllGenreId: 'RECENT',
+      });
+    }
 
     if (favoriteItems.length > 0) {
       list.push({
@@ -356,21 +459,29 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
     }
 
     return list;
-  }, [favoriteItems, newSeries, multiSeasonShows, groups, itemsByGroupKey]);
+  }, [continueWatchingItems, favoriteItems, newSeries, multiSeasonShows, groups, itemsByGroupKey]);
 
   const getItemsForGenre = useCallback(
     (genreId: string): CatalogItem[] => {
       if (genreId === 'FAVORITES') return favoriteItems;
+      if (genreId === 'RECENT') return continueWatchingItems;
       return itemsByGroupKey.get(genreId) || [];
     },
-    [favoriteItems, itemsByGroupKey]
+    [favoriteItems, continueWatchingItems, itemsByGroupKey]
   );
 
-  const handlePlayFirst = useCallback(
+  const handlePlayPrimary = useCallback(
     (item: CatalogItem) => {
       onPlayEpisode(item.channel);
     },
     [onPlayEpisode]
+  );
+
+  const handleStartOver = useCallback(
+    (item: CatalogItem) => {
+      onStartOverEpisode(item.channel);
+    },
+    [onStartOverEpisode]
   );
 
   const handleOpenShow = useCallback(
@@ -396,6 +507,8 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
       selectedShow.seasons.find((s) => s.seasonNumber === selectedSeasonNum) ||
       selectedShow.seasons[0];
     const isFav = favoritesSet.has(selectedShow.firstChannel.id);
+    const showResume = findShowResume(selectedShow);
+    const primaryChannel = showResume ? showResume.episode.channel : selectedShow.firstChannel;
     const activeEpKey =
       detailPreviewTarget?.mode === 'episode' ? detailPreviewTarget.epId : null;
     const isHeroDetailPreview = detailPreviewTarget?.mode === 'hero';
@@ -408,7 +521,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
         }}
         className="w-full h-full flex flex-col bg-[#09090B] overflow-y-auto overflow-x-hidden"
       >
-        {/* Full-Width Cinematic Show Hero Banner with Live S01E01 Trailer Preview */}
+        {/* Full-Width Cinematic Show Hero Banner with Live Trailer Preview */}
         <div className="relative w-full min-h-[240px] lg:min-h-[320px] border-b border-[#232329] bg-[#0C0C0F] overflow-hidden flex items-end shrink-0">
           {selectedShow.logo && (
             <img
@@ -422,7 +535,7 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
           {isHeroDetailPreview && (
             <div className="absolute inset-0 z-10">
               <TrailerPreview
-                channel={selectedShow.firstChannel}
+                channel={primaryChannel}
                 muted={detailMuted}
                 seekIntoContent
                 onPlayingChange={setHeroDetailPlaying}
@@ -488,16 +601,46 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
               {selectedShow.title}
             </h1>
 
+            {showResume && (
+              <div className="mt-2.5 flex items-center space-x-3">
+                <div className="w-40 h-[3px] bg-white/20 overflow-hidden">
+                  <div
+                    className="h-full bg-volt"
+                    style={{
+                      width: `${Math.min(100, Math.max(3, Math.round(showResume.progress.progressPct)))}%`,
+                    }}
+                  />
+                </div>
+                <span className="font-tv-mono text-xs text-volt">
+                  {showResume.episode.episodeLabel} ·{' '}
+                  {formatTimeLeft(showResume.progress.positionSec, showResume.progress.durationSec)}
+                </span>
+              </div>
+            )}
+
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
               <BrutalButton
                 focusId="series-play-first"
                 scope={scope}
                 variant="volt"
-                onPress={() => onPlayEpisode(selectedShow.firstChannel)}
+                onPress={() => onPlayEpisode(primaryChannel)}
                 className="px-6 py-2.5 sm:py-3 text-sm sm:text-base"
               >
-                ▶ Play S{String(selectedShow.seasons[0]?.seasonNumber ?? 1).padStart(2, '0')} E01
+                {showResume
+                  ? `▶ Resume ${showResume.episode.episodeLabel}`
+                  : `▶ Play S${String(selectedShow.seasons[0]?.seasonNumber ?? 1).padStart(2, '0')} E01`}
               </BrutalButton>
+              {showResume && (
+                <BrutalButton
+                  focusId="series-restart-ep"
+                  scope={scope}
+                  variant="dark"
+                  onPress={() => onStartOverEpisode(primaryChannel)}
+                  className="px-4 py-2.5 sm:py-3 text-sm"
+                >
+                  ↺ Start Over
+                </BrutalButton>
+              )}
               <BrutalButton
                 focusId="series-fav-btn"
                 scope={scope}
@@ -534,23 +677,28 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
           })}
         </div>
 
-        {/* Netflix-Style Episode List with Hover/Focus Trailer Thumbnails */}
+        {/* Netflix-Style Episode List with Hover/Focus Trailer Thumbnails & Progress Bars */}
         <div className="px-4 py-5 lg:px-8 lg:py-6 pb-10">
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-            {(activeSeason?.episodes || []).map((ep) => (
-              <EpisodeCard
-                key={ep.channel.id}
-                episode={ep}
-                showLogo={selectedShow.logo}
-                scope={scope}
-                isTrailerActive={activeEpKey === ep.channel.id}
-                previewMuted={detailMuted}
-                onToggleMuted={() => setDetailMuted((m) => !m)}
-                onHoverOrFocus={handleEpisodeHover}
-                onHoverLeave={handleEpisodeLeave}
-                onPlay={onPlayEpisode}
-              />
-            ))}
+            {(activeSeason?.episodes || []).map((ep) => {
+              const epProg =
+                epProgressById.get(ep.channel.id) || epProgressByUrl.get(ep.channel.url);
+              return (
+                <EpisodeCard
+                  key={ep.channel.id}
+                  episode={ep}
+                  showLogo={selectedShow.logo}
+                  progress={epProg}
+                  scope={scope}
+                  isTrailerActive={activeEpKey === ep.channel.id}
+                  previewMuted={detailMuted}
+                  onToggleMuted={() => setDetailMuted((m) => !m)}
+                  onHoverOrFocus={handleEpisodeHover}
+                  onHoverLeave={handleEpisodeLeave}
+                  onPlay={onPlayEpisode}
+                />
+              );
+            })}
           </div>
         </div>
       </div>
@@ -563,18 +711,25 @@ export const SeriesView: React.FC<SeriesViewProps> = ({
   return (
     <NetflixCatalog
       kind="series"
-      allItems={catalogItems}
+      allItems={continueWatchingItems.length > 0 ? [continueWatchingItems[0], ...catalogItems] : catalogItems}
       genreGroups={groups}
       rails={rails}
       favoritesSet={favoritesSet}
-      recentCount={0}
+      recentCount={continueWatchingItems.length}
       favoriteCount={favoriteItems.length}
       getItemsForGenre={getItemsForGenre}
-      onPrimaryAction={handlePlayFirst}
+      onPrimaryAction={handlePlayPrimary}
+      onStartOver={handleStartOver}
       onSecondaryAction={handleOpenShow}
-      primaryActionLabel={() => '▶ Play S01 E01'}
+      primaryActionLabel={(item) =>
+        item.progressPct && item.progressPct > 0
+          ? `▶ Resume ${item.badge?.replace('RESUME ', '') || ''}`
+          : '▶ Play S01 E01'
+      }
       secondaryActionLabel="Episodes & Seasons"
       onToggleFavorite={handleToggleFav}
+      isLoading={isLoadingShows}
+      loadingLabel="Grouping TV shows & seasons…"
       scope={scope}
     />
   );

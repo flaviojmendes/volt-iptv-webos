@@ -16,6 +16,10 @@ export interface CatalogItem {
   metaLine: string;
   channel: Channel;
   favoriteId: string;
+  /** Saved watch progress (0-100) for Netflix-style Continue Watching bar */
+  progressPct?: number;
+  /** Resume status label, e.g. "38m left" or "S02 · E04 · 19m left" */
+  resumeLabel?: string;
 }
 
 export interface CatalogRail {
@@ -36,15 +40,18 @@ interface NetflixCatalogProps {
   favoriteCount: number;
   getItemsForGenre: (genreId: string) => CatalogItem[];
   onPrimaryAction: (item: CatalogItem) => void;
+  onStartOver?: (item: CatalogItem) => void;
   onSecondaryAction?: (item: CatalogItem) => void;
   secondaryActionLabel?: string;
   primaryActionLabel?: (item: CatalogItem) => string;
   onToggleFavorite: (item: CatalogItem) => void;
+  isLoading?: boolean;
+  loadingLabel?: string;
   scope?: string;
 }
 
-const PREVIEW_DELAY_MS = 700;
-const HERO_AUTO_PREVIEW_MS = 1100;
+const PREVIEW_DELAY_MS = 900;
+const HERO_AUTO_PREVIEW_MS = 1300;
 const GRID_OVERSCAN_ROWS = 2;
 
 const CINEMA_PALETTES = [
@@ -239,12 +246,22 @@ const CatalogThumbCard: React.FC<CatalogThumbCardProps> = React.memo(
 
           {/* Subtle Play Indicator when Previewing */}
           <div
-            className={`absolute bottom-2 right-2 z-20 bg-volt text-ink font-tv-mono text-[10px] font-bold px-2 py-0.5 pointer-events-none transition-opacity ${
+            className={`absolute bottom-2.5 right-2 z-20 bg-volt text-ink font-tv-mono text-[10px] font-bold px-2 py-0.5 pointer-events-none transition-opacity ${
               isTrailerActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
             }`}
           >
             ▶
           </div>
+
+          {/* Netflix-style Continue Watching Progress Bar */}
+          {item.progressPct !== undefined && item.progressPct > 0 && (
+            <div className="absolute inset-x-0 bottom-0 h-[3px] bg-white/25 z-20 pointer-events-none">
+              <div
+                className="h-full bg-volt"
+                style={{ width: `${Math.min(100, Math.max(3, Math.round(item.progressPct)))}%` }}
+              />
+            </div>
+          )}
         </div>
 
         {/* Crisp Editorial Metadata Footer */}
@@ -253,7 +270,11 @@ const CatalogThumbCard: React.FC<CatalogThumbCardProps> = React.memo(
             {item.title}
           </div>
           <div className="font-tv-mono text-[10px] sm:text-[11px] text-muted truncate mt-0.5">
-            {item.metaLine}
+            {item.resumeLabel ? (
+              <span className="text-volt">{item.resumeLabel}</span>
+            ) : (
+              item.metaLine
+            )}
           </div>
         </div>
       </div>
@@ -462,10 +483,13 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
   favoriteCount,
   getItemsForGenre,
   onPrimaryAction,
+  onStartOver,
   onSecondaryAction,
   secondaryActionLabel,
   primaryActionLabel,
   onToggleFavorite,
+  isLoading = false,
+  loadingLabel = 'Organizing catalog…',
   scope = 'root',
 }) => {
   const { setFocus } = useSpatialNavigation();
@@ -494,6 +518,23 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
       previewTimerRef.current = null;
     }
   }, []);
+
+  // Cancel pending preview immediately whenever the user is actively navigating via remote D-Pad
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight'
+      ) {
+        clearPreviewTimer();
+        setTrailerTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, { passive: true });
+    return () => window.removeEventListener('keydown', onKey);
+  }, [clearPreviewTimer]);
 
   // Reset highlighted item if playlist changes
   useEffect(() => {
@@ -659,6 +700,25 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
     return `nf-r${rIdx}-c0-${firstRail.items[0].id}`;
   }, [rails]);
 
+  if (isLoading) {
+    return (
+      <div className="w-full h-full flex flex-col bg-[#09090B] overflow-hidden">
+        <div className="h-[42vh] min-h-[260px] border-b border-[#1D1D23] bg-[#0D0D11] p-8 flex flex-col justify-end">
+          <div className="h-3 w-36 bg-[#1C1C24] animate-pulse" />
+          <div className="h-10 w-80 bg-[#1C1C24] animate-pulse mt-3" />
+          <div className="font-tv-mono text-xs text-muted mt-3 uppercase tracking-widest">
+            {loadingLabel}
+          </div>
+        </div>
+        <div className="p-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="aspect-video bg-[#121217] border border-[#1E1E26] animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   if (allItems.length === 0) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-[#09090B] p-8">
@@ -823,8 +883,19 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
                 </h1>
 
                 <p className="font-tv-mono text-[11px] sm:text-xs text-muted mt-2 hidden sm:block">
-                  Hover or focus any thumbnail below to play a live inline preview.
+                  {heroItem.resumeLabel
+                    ? `Continue watching · ${heroItem.resumeLabel}`
+                    : 'Hover or focus any thumbnail below to play a live inline preview.'}
                 </p>
+
+                {heroItem.progressPct !== undefined && heroItem.progressPct > 0 && (
+                  <div className="mt-3 w-56 h-[3px] bg-white/20 overflow-hidden">
+                    <div
+                      className="h-full bg-volt"
+                      style={{ width: `${Math.min(100, Math.max(3, Math.round(heroItem.progressPct)))}%` }}
+                    />
+                  </div>
+                )}
 
                 <div className="mt-5 flex flex-wrap items-center gap-2.5">
                   <BrutalButton
@@ -842,6 +913,24 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
                   >
                     {primaryActionLabel ? primaryActionLabel(heroItem) : '▶ Play Now'}
                   </BrutalButton>
+
+                  {onStartOver && heroItem.progressPct !== undefined && heroItem.progressPct > 0 && (
+                    <BrutalButton
+                      focusId="nf-hero-restart"
+                      scope={scope}
+                      group="nf-hero"
+                      variant="dark"
+                      onFocus={handleHeroFocus}
+                      onPress={() => onStartOver(heroItem)}
+                      onArrow={(dir) => {
+                        if (dir === 'DOWN' && firstRailCardId) return firstRailCardId;
+                        return false;
+                      }}
+                      className="px-4 py-2.5 sm:py-3 text-sm"
+                    >
+                      ↺ Start Over
+                    </BrutalButton>
+                  )}
 
                   {onSecondaryAction && secondaryActionLabel && (
                     <BrutalButton

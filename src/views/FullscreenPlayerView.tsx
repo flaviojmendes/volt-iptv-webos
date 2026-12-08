@@ -3,6 +3,7 @@ import { AspectRatioMode, Channel, EpgProgram, PlayerTrack, StreamTelemetry } fr
 import { getChannelNowNext } from '../utils/epg';
 import { BrutalButton, ChannelLogoBadge, formatClockTime } from '../components/BrutalUI';
 import { LiveClock } from '../components/Overlays';
+import { formatPlaybackTime } from '../storage/db';
 import { PlaybackStatus, VideoPlayer, VideoPlayerHandle } from '../components/VideoPlayer';
 import { useSpatialNavigation } from '../navigation/SpatialNavigation';
 
@@ -14,6 +15,9 @@ interface FullscreenPlayerViewProps {
   aspectRatio: AspectRatioMode;
   osdVisible: boolean;
   playerRef: React.RefObject<VideoPlayerHandle>;
+  initialPositionSec?: number;
+  onProgressSave?: (channel: Channel, positionSec: number, durationSec: number) => void;
+  onResumed?: (positionSec: number) => void;
   onToggleFavorite: () => void;
   onOpenEpg: () => void;
   onCycleAspectRatio: () => void;
@@ -33,6 +37,9 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   aspectRatio,
   osdVisible,
   playerRef,
+  initialPositionSec = 0,
+  onProgressSave,
+  onResumed,
   onToggleFavorite,
   onOpenEpg,
   onCycleAspectRatio,
@@ -46,6 +53,11 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
   const { setFocus } = useSpatialNavigation();
   const [status, setStatus] = useState<PlaybackStatus>('loading');
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [vodPos, setVodPos] = useState<{ pos: number; dur: number }>({
+    pos: initialPositionSec,
+    dur: 0,
+  });
+  const isVod = channel.kind === 'movie' || channel.kind === 'series';
   const [telemetry, setTelemetry] = useState<StreamTelemetry>({
     protocol: channel.format === 'mp4' ? 'MP4' : 'HLS',
     width: 1920,
@@ -84,9 +96,15 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
           channel={channel}
           aspectRatio={aspectRatio}
           muted={false}
+          initialPositionSec={initialPositionSec}
           onStatusChange={(st) => setStatus(st)}
           onTelemetryChange={handleTelemetry}
           onTracksChange={onTracksChange}
+          onProgressSave={(ch, pos, dur) => {
+            setVodPos({ pos, dur });
+            onProgressSave?.(ch, pos, dur);
+          }}
+          onResumed={onResumed}
         />
       </div>
 
@@ -161,19 +179,45 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
                 </div>
 
                 <div className="mt-1.5 flex items-center space-x-4 text-sm">
-                  <span className="text-paper/90 truncate">{epg.current.title}</span>
-                  <span className="font-tv-mono text-xs text-muted shrink-0">
-                    {formatClockTime(epg.current.start)} – {formatClockTime(epg.current.end)}
-                  </span>
-                  <span className="font-tv-mono text-xs text-[#666672] hidden xl:inline truncate">
-                    Next: {epg.next.title}
-                  </span>
+                  {isVod ? (
+                    <>
+                      <span className="text-paper/90 truncate">
+                        {channel.kind === 'series' && channel.season && channel.episode
+                          ? `Season ${channel.season} · Episode ${channel.episode}`
+                          : channel.year
+                          ? `On Demand · ${channel.year}`
+                          : 'On Demand'}
+                      </span>
+                      <span className="font-tv-mono text-xs text-muted shrink-0">
+                        {formatPlaybackTime(vodPos.pos)}
+                        {vodPos.dur > 0 ? ` / ${formatPlaybackTime(vodPos.dur)}` : ''}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-paper/90 truncate">{epg.current.title}</span>
+                      <span className="font-tv-mono text-xs text-muted shrink-0">
+                        {formatClockTime(epg.current.start)} – {formatClockTime(epg.current.end)}
+                      </span>
+                      <span className="font-tv-mono text-xs text-[#666672] hidden xl:inline truncate">
+                        Next: {epg.next.title}
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <div className="mt-2.5 w-full h-[3px] bg-[#1F1F26] overflow-hidden">
                   <div
                     className="h-full bg-volt"
-                    style={{ width: `${Math.round(epg.progressPct)}%` }}
+                    style={{
+                      width: `${
+                        isVod
+                          ? vodPos.dur > 0
+                            ? Math.min(100, Math.round((vodPos.pos / vodPos.dur) * 100))
+                            : 0
+                          : Math.round(epg.progressPct)
+                      }%`,
+                    }}
                   />
                 </div>
               </div>
@@ -220,6 +264,20 @@ export const FullscreenPlayerView: React.FC<FullscreenPlayerViewProps> = ({
               >
                 {status === 'ended' ? '↻ Replay' : status === 'paused' ? '▶ Play' : '❚❚ Pause'}
               </BrutalButton>
+              {isVod && (
+                <BrutalButton
+                  focusId="osd-btn-restart"
+                  scope={scope}
+                  variant="default"
+                  onPress={() => {
+                    playerRef.current?.replay();
+                    setVodPos((p) => ({ ...p, pos: 0 }));
+                  }}
+                  className="px-4 py-2 text-xs md:text-sm"
+                >
+                  ↺ Start Over
+                </BrutalButton>
+              )}
               <BrutalButton
                 focusId="osd-btn-channels"
                 scope={scope}

@@ -79,6 +79,20 @@ export interface WatchHistoryEntry {
   lastWatchedAt: number;
 }
 
+export interface WatchProgressEntry {
+  channelId: string;
+  url: string;
+  kind: 'movie' | 'series';
+  positionSec: number;
+  durationSec: number;
+  progressPct: number;
+  updatedAt: number;
+  seriesKey?: string;
+  season?: number;
+  episode?: number;
+  title?: string;
+}
+
 export interface PlayerTrack {
   id: number;
   label: string;

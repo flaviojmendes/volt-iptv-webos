@@ -1,4 +1,11 @@
-import { AppSettings, Channel, EpgProgram, PlaylistMeta, WatchHistoryEntry } from '../types/iptv';
+import {
+  AppSettings,
+  Channel,
+  EpgProgram,
+  PlaylistMeta,
+  WatchHistoryEntry,
+  WatchProgressEntry,
+} from '../types/iptv';
 
 const DB_NAME = 'volt_iptv_webos_db';
 const DB_VERSION = 1;
@@ -11,6 +18,7 @@ const LS_SETTINGS = 'volt_iptv_settings_v1';
 const LS_FAVORITES = 'volt_iptv_favorites_v1';
 const LS_HISTORY = 'volt_iptv_history_v1';
 const LS_PLAYLISTS_META = 'volt_iptv_playlists_meta_v1';
+const LS_PROGRESS = 'volt_iptv_progress_v1';
 
 function loadCachedPlaylistMetas(): PlaylistMeta[] {
   try {
@@ -341,4 +349,74 @@ export function pushWatchHistory(channelId: string, playlistId: string): WatchHi
     // Ignore quota errors
   }
   return next;
+}
+
+// ============================================================================
+// VOD Playback Resume / Continue Watching Progress (Movies & TV Shows)
+// ============================================================================
+
+export function loadWatchProgressList(): WatchProgressEntry[] {
+  try {
+    const raw = localStorage.getItem(LS_PROGRESS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as WatchProgressEntry[]).sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch {
+    return [];
+  }
+}
+
+export function upsertWatchProgress(entry: WatchProgressEntry): WatchProgressEntry[] {
+  const existing = loadWatchProgressList();
+  // Deduplicate by exact channelId or stream url
+  const filtered = existing.filter(
+    (e) => e.channelId !== entry.channelId && e.url !== entry.url
+  );
+  // If completed (>= 95%), remove from in-progress Continue Watching list
+  const isFinished = entry.durationSec > 60 && entry.progressPct >= 95;
+  const next = isFinished ? filtered : [entry, ...filtered].slice(0, 100);
+  try {
+    localStorage.setItem(LS_PROGRESS, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
+
+export function clearWatchProgressForChannel(channelId: string, url?: string): WatchProgressEntry[] {
+  const next = loadWatchProgressList().filter(
+    (e) => e.channelId !== channelId && (!url || e.url !== url)
+  );
+  try {
+    localStorage.setItem(LS_PROGRESS, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+export function formatPlaybackTime(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatTimeLeft(positionSec: number, durationSec: number): string {
+  if (!isFinite(durationSec) || durationSec <= 0) {
+    return `Paused at ${formatPlaybackTime(positionSec)}`;
+  }
+  const leftSec = Math.max(0, Math.floor(durationSec - positionSec));
+  const leftMin = Math.max(1, Math.round(leftSec / 60));
+  if (leftMin >= 60) {
+    const h = Math.floor(leftMin / 60);
+    const m = leftMin % 60;
+    return m > 0 ? `${h}h ${m}m left` : `${h}h left`;
+  }
+  return `${leftMin}m left`;
 }

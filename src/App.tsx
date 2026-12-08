@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppSettings,
   AppView,
@@ -9,21 +9,26 @@ import {
   PlaylistMeta,
   SeriesShow,
   StreamTelemetry,
+  WatchProgressEntry,
   XtreamCredentials,
 } from './types/iptv';
 import {
+  clearWatchProgressForChannel,
   DEFAULT_SETTINGS,
   deletePlaylistBundle,
+  formatPlaybackTime,
   listPlaylists,
   loadFavorites,
   loadPlaylistChannels,
   loadPlaylistEpg,
   loadSettings,
   loadWatchHistory,
+  loadWatchProgressList,
   pushWatchHistory,
   saveFavorites,
   savePlaylistBundle,
   saveSettings,
+  upsertWatchProgress,
 } from './storage/db';
 import { generateEpgForChannels } from './utils/epg';
 import {
@@ -36,11 +41,12 @@ import {
 } from './services/parsers';
 import {
   buildCleanGroups,
-  buildSearchIndex,
-  buildSeriesCatalog,
+  buildSearchIndexAsync,
+  buildSeriesCatalogAsync,
   countUniqueSeriesShows,
   GroupSummary,
   hasLegacyJunkGroups,
+  normalizeText,
   reclassifyCachedChannels,
   SearchIndexEntry,
 } from './utils/catalog';
@@ -97,13 +103,16 @@ interface AppShellProps {
   seriesShowCount: number;
   seriesShows: SeriesShow[];
   seriesGroups: GroupSummary[];
+  seriesLoading: boolean;
   selectedSeriesShow: SeriesShow | null;
   searchIndex: SearchIndexEntry[];
   quickSearchTopics: string[];
   epgMap: Record<string, EpgProgram[]>;
   activeChannel: Channel | null;
+  activeResumeSec: number;
   favoritesSet: Set<string>;
   recentChannelIds: string[];
+  watchProgress: WatchProgressEntry[];
   settings: AppSettings;
   nowMs: number;
   loadingPlaylist: boolean;
@@ -125,6 +134,9 @@ interface AppShellProps {
   onOpenWizard: () => void;
   onCompleteWizard: () => void;
   onTuneChannel: (channel: Channel, goFullscreen: boolean) => void;
+  onStartOverChannel: (channel: Channel) => void;
+  onSaveWatchProgress: (channel: Channel, positionSec: number, durationSec: number) => void;
+  onResumedPlayback: (positionSec: number) => void;
   onToggleFavorite: (channel: Channel | null) => void;
   onCycleAspectRatio: () => void;
   onOpenAudioModal: () => void;
@@ -238,7 +250,9 @@ const AppShell: React.FC<AppShellProps> = (props) => {
                 movies={props.movieChannels}
                 favoritesSet={props.favoritesSet}
                 recentChannelIds={props.recentChannelIds}
+                watchProgress={props.watchProgress}
                 onPlayMovie={(m) => props.onTuneChannel(m, true)}
+                onStartOverMovie={props.onStartOverChannel}
                 onToggleFavorite={(m) => props.onToggleFavorite(m)}
                 scope="root"
               />
@@ -248,10 +262,13 @@ const AppShell: React.FC<AppShellProps> = (props) => {
               <SeriesView
                 shows={props.seriesShows}
                 groups={props.seriesGroups}
+                isLoadingShows={props.seriesLoading}
                 selectedShow={props.selectedSeriesShow}
                 favoritesSet={props.favoritesSet}
+                watchProgress={props.watchProgress}
                 onSelectShow={props.onSelectSeriesShow}
                 onPlayEpisode={(ep) => props.onTuneChannel(ep, true)}
+                onStartOverEpisode={props.onStartOverChannel}
                 onToggleFavorite={(ch) => props.onToggleFavorite(ch)}
                 scope="root"
               />
@@ -302,6 +319,9 @@ const AppShell: React.FC<AppShellProps> = (props) => {
           aspectRatio={props.settings.aspectRatio}
           osdVisible={props.osdVisible}
           playerRef={props.fullscreenPlayerRef}
+          initialPositionSec={props.activeResumeSec}
+          onProgressSave={props.onSaveWatchProgress}
+          onResumed={props.onResumedPlayback}
           onToggleFavorite={() => props.onToggleFavorite(props.activeChannel)}
           onOpenEpg={() => {
             props.onMinimizeFullscreen();
@@ -365,6 +385,10 @@ export const App: React.FC = () => {
   const [recentIds, setRecentIds] = useState<string[]>(() =>
     loadWatchHistory().map((h) => h.channelId)
   );
+  const [watchProgress, setWatchProgress] = useState<WatchProgressEntry[]>(() =>
+    loadWatchProgressList()
+  );
+  const [forceStartFromZero, setForceStartFromZero] = useState<boolean>(false);
 
   const [hydrating, setHydrating] = useState<boolean>(true);
   const [hydratingMsg, setHydratingMsg] = useState<string>('Starting VOLT…');
@@ -420,23 +444,71 @@ export const App: React.FC = () => {
     };
   }, [channels]);
 
-  // Lazily build the Series Show -> Season -> Episode catalog ONLY when Series or Search is open
-  // (releases ~35-50 MB of episode wrapper objects while watching Live TV or Movies)
+  // Non-blocking chunked Series catalog builder with per-playlist cache (0ms on repeat visits, zero UI freeze!)
+  const seriesCacheRef = useRef<{
+    source: Channel[];
+    shows: SeriesShow[];
+    groups: GroupSummary[];
+  } | null>(null);
+  const [seriesCatalogState, setSeriesCatalogState] = useState<{
+    shows: SeriesShow[];
+    groups: GroupSummary[];
+    loading: boolean;
+  }>({ shows: [], groups: [], loading: false });
+
   const needsSeriesCatalog = activeView === 'series' || activeView === 'search';
-  const { shows: seriesShows, groups: seriesGroups } = useMemo(() => {
-    if (!needsSeriesCatalog || seriesRaw.length === 0) {
-      return { shows: [] as SeriesShow[], groups: [] as GroupSummary[] };
+
+  useEffect(() => {
+    if (!needsSeriesCatalog) return;
+    if (seriesRaw.length === 0) {
+      setSeriesCatalogState({ shows: [], groups: [], loading: false });
+      return;
     }
-    return buildSeriesCatalog(seriesRaw);
+    if (seriesCacheRef.current && seriesCacheRef.current.source === seriesRaw) {
+      setSeriesCatalogState({
+        shows: seriesCacheRef.current.shows,
+        groups: seriesCacheRef.current.groups,
+        loading: false,
+      });
+      return;
+    }
+    let cancelled = false;
+    setSeriesCatalogState((prev) => ({ ...prev, loading: true }));
+    buildSeriesCatalogAsync(seriesRaw, () => cancelled).then((res) => {
+      if (cancelled || !res) return;
+      seriesCacheRef.current = { source: seriesRaw, shows: res.shows, groups: res.groups };
+      setSeriesCatalogState({ shows: res.shows, groups: res.groups, loading: false });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [needsSeriesCatalog, seriesRaw]);
 
-  // Lazily build the 50K+ Search Index ONLY while Search is open (GC'd immediately on exit)
+  const seriesShows = seriesCatalogState.shows;
+  const seriesGroups = seriesCatalogState.groups;
+  const seriesLoading = seriesCatalogState.loading;
+
+  // Non-blocking chunked Search index builder (only while Search is open; GC'd immediately on exit)
   const needsSearchIndex = activeView === 'search';
-  const { searchIndex, quickSearchTopics } = useMemo(() => {
+  const [searchIndex, setSearchIndex] = useState<SearchIndexEntry[]>([]);
+
+  useEffect(() => {
     if (!needsSearchIndex || channels.length === 0) {
-      return { searchIndex: [] as SearchIndexEntry[], quickSearchTopics: [] as string[] };
+      setSearchIndex([]);
+      return;
     }
-    const index = buildSearchIndex(channels, seriesShows);
+    if (seriesLoading) return;
+    let cancelled = false;
+    buildSearchIndexAsync(channels, seriesShows, () => cancelled).then((idx) => {
+      if (!cancelled && idx) setSearchIndex(idx);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsSearchIndex, channels, seriesShows, seriesLoading]);
+
+  const quickSearchTopics = useMemo(() => {
+    if (!needsSearchIndex || channels.length === 0) return [] as string[];
     const { groups: liveGrps } = buildCleanGroups(liveChannels, 'live');
     const topics = liveGrps
       .filter((g) => g.label.toLowerCase() !== 'general' && g.label.toLowerCase() !== 'adult')
@@ -444,12 +516,8 @@ export const App: React.FC = () => {
       .map((g) => g.label);
     if (movieChannels.length > 0) topics.push('4K');
     if (seriesShows.length > 0 && seriesGroups[0]) topics.push(seriesGroups[0].label);
-
-    return {
-      searchIndex: index,
-      quickSearchTopics: Array.from(new Set(topics)).slice(0, 8),
-    };
-  }, [needsSearchIndex, channels, liveChannels, movieChannels.length, seriesShows, seriesGroups]);
+    return Array.from(new Set(topics)).slice(0, 8);
+  }, [needsSearchIndex, channels.length, liveChannels, movieChannels.length, seriesShows.length, seriesGroups]);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -984,6 +1052,7 @@ export const App: React.FC = () => {
 
   const handleTuneChannel = useCallback(
     (ch: Channel, goFullscreen: boolean) => {
+      setForceStartFromZero(false);
       setActiveChannel(ch);
       setSettings((prev) => ({ ...prev, lastChannelId: ch.id }));
       if (settings.activePlaylistId) {
@@ -997,6 +1066,58 @@ export const App: React.FC = () => {
     },
     [settings.activePlaylistId]
   );
+
+  const handleStartOverChannel = useCallback(
+    (ch: Channel) => {
+      const next = clearWatchProgressForChannel(ch.id, ch.url);
+      setWatchProgress(next);
+      setForceStartFromZero(true);
+      setActiveChannel(ch);
+      setSettings((prev) => ({ ...prev, lastChannelId: ch.id }));
+      setIsFullscreen(true);
+      setOsdVisible(true);
+      showToast(`Starting from beginning · ${ch.name}`);
+    },
+    [showToast]
+  );
+
+  const handleSaveWatchProgress = useCallback(
+    (ch: Channel, positionSec: number, durationSec: number) => {
+      if (ch.kind !== 'movie' && ch.kind !== 'series') return;
+      const progressPct =
+        durationSec > 0 ? Math.min(100, Math.max(0, (positionSec / durationSec) * 100)) : 5;
+      const entry: WatchProgressEntry = {
+        channelId: ch.id,
+        url: ch.url,
+        kind: ch.kind,
+        positionSec,
+        durationSec,
+        progressPct,
+        updatedAt: Date.now(),
+        seriesKey: ch.seriesName ? normalizeText(ch.seriesName) : undefined,
+        season: ch.season,
+        episode: ch.episode,
+        title: ch.name,
+      };
+      setWatchProgress(upsertWatchProgress(entry));
+    },
+    []
+  );
+
+  const handleResumedPlayback = useCallback(
+    (positionSec: number) => {
+      showToast(`Resumed at ${formatPlaybackTime(positionSec)}`);
+    },
+    [showToast]
+  );
+
+  const activeResumeSec = useMemo(() => {
+    if (forceStartFromZero || !activeChannel || activeChannel.kind === 'live') return 0;
+    const match = watchProgress.find(
+      (p) => p.channelId === activeChannel.id || p.url === activeChannel.url
+    );
+    return match ? match.positionSec : 0;
+  }, [forceStartFromZero, activeChannel, watchProgress]);
 
   const handleChannelStep = useCallback(
     (delta: 1 | -1) => {
@@ -1069,7 +1190,9 @@ export const App: React.FC = () => {
         showToast('Add a playlist first to start watching');
         return;
       }
-      setActiveView(view);
+      startTransition(() => {
+        setActiveView(view);
+      });
     },
     [channels.length, showToast]
   );
@@ -1218,16 +1341,19 @@ export const App: React.FC = () => {
         channels={channels}
         liveChannels={liveChannels}
         movieChannels={movieChannels}
-        seriesShowCount={seriesShowCount}
+        seriesShowCount={seriesShows.length > 0 ? seriesShows.length : seriesShowCount}
         seriesShows={seriesShows}
         seriesGroups={seriesGroups}
+        seriesLoading={seriesLoading}
         selectedSeriesShow={selectedSeriesShow}
         searchIndex={searchIndex}
         quickSearchTopics={quickSearchTopics}
         epgMap={epgMap}
         activeChannel={activeChannel}
+        activeResumeSec={activeResumeSec}
         favoritesSet={favoritesSet}
         recentChannelIds={recentIds}
+        watchProgress={watchProgress}
         settings={settings}
         nowMs={nowMs}
         loadingPlaylist={loadingPlaylist}
@@ -1252,6 +1378,9 @@ export const App: React.FC = () => {
           if (channels.length > 0) setActiveView('live');
         }}
         onTuneChannel={handleTuneChannel}
+        onStartOverChannel={handleStartOverChannel}
+        onSaveWatchProgress={handleSaveWatchProgress}
+        onResumedPlayback={handleResumedPlayback}
         onToggleFavorite={handleToggleFavorite}
         onCycleAspectRatio={handleCycleAspectRatio}
         onOpenAudioModal={() => setAudioModalOpen(true)}

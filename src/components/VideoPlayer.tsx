@@ -27,9 +27,13 @@ interface VideoPlayerProps {
   aspectRatio: AspectRatioMode;
   muted?: boolean;
   compact?: boolean;
+  /** Saved VOD timestamp (seconds) to automatically resume from on loadedmetadata */
+  initialPositionSec?: number;
   onStatusChange?: (status: PlaybackStatus, retryAttempt: number, maxRetries: number, errMsg?: string) => void;
   onTelemetryChange?: (telemetry: StreamTelemetry) => void;
   onTracksChange?: (audio: PlayerTrack[], subtitles: PlayerTrack[]) => void;
+  onProgressSave?: (channel: Channel, positionSec: number, durationSec: number) => void;
+  onResumed?: (positionSec: number) => void;
   onRetryButtonClick?: () => void;
 }
 
@@ -58,9 +62,12 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       aspectRatio,
       muted = false,
       compact = false,
+      initialPositionSec = 0,
       onStatusChange,
       onTelemetryChange,
       onTracksChange,
+      onProgressSave,
+      onResumed,
     },
     ref
   ) => {
@@ -78,8 +85,22 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
     const [isMutedLocal, setIsMutedLocal] = useState<boolean>(muted);
     const [reloadToken, setReloadToken] = useState<number>(0);
 
-    const callbacksRef = useRef({ onStatusChange, onTelemetryChange, onTracksChange });
-    callbacksRef.current = { onStatusChange, onTelemetryChange, onTracksChange };
+    const callbacksRef = useRef({
+      onStatusChange,
+      onTelemetryChange,
+      onTracksChange,
+      onProgressSave,
+      onResumed,
+    });
+    callbacksRef.current = {
+      onStatusChange,
+      onTelemetryChange,
+      onTracksChange,
+      onProgressSave,
+      onResumed,
+    };
+    const initialPosRef = useRef<number>(initialPositionSec);
+    initialPosRef.current = initialPositionSec;
 
     const updateStatus = useCallback((next: PlaybackStatus, attempt = 0, msg = '') => {
       setStatus(next);
@@ -309,6 +330,21 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       }
 
       let cancelled = false;
+      let hasResumed = false;
+      let lastSavedAtMs = 0;
+      const isVod = channel.kind === 'movie' || channel.kind === 'series';
+
+      const flushProgress = (force = false) => {
+        if (!isVod || !callbacksRef.current.onProgressSave) return;
+        const pos = video.currentTime;
+        const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        if (!isFinite(pos) || pos < 5) return;
+        const now = Date.now();
+        if (!force && now - lastSavedAtMs < 5000) return;
+        lastSavedAtMs = now;
+        callbacksRef.current.onProgressSave(channel, pos, dur);
+      };
+
       updateStatus(retryCountRef.current > 0 ? 'retrying' : 'loading', retryCountRef.current, '');
 
       // Watchdog for stalled/unreachable streams
@@ -332,15 +368,26 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       };
 
       const onPause = () => {
+        flushProgress(true);
         if (!cancelled && !video.ended && status !== 'error' && status !== 'retrying') {
           updateStatus('paused', 0, '');
         }
       };
 
       const onEnded = () => {
+        if (isVod && callbacksRef.current.onProgressSave) {
+          const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : video.currentTime;
+          callbacksRef.current.onProgressSave(channel, dur, dur);
+        }
         if (!cancelled) {
           clearTimers();
           updateStatus('ended', 0, '');
+        }
+      };
+
+      const onTimeUpdate = () => {
+        if (!cancelled && isVod) {
+          flushProgress(false);
         }
       };
 
@@ -352,6 +399,20 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
 
       const onLoadedMetadata = () => {
         if (cancelled) return;
+        // Restore exact saved VOD playback timestamp on first metadata load
+        if (isVod && !hasResumed && initialPosRef.current > 5) {
+          const target = initialPosRef.current;
+          const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+          if (dur === 0 || target < dur - 15) {
+            hasResumed = true;
+            try {
+              video.currentTime = target;
+              callbacksRef.current.onResumed?.(target);
+            } catch {
+              // Ignore seek errors on non-seekable streams
+            }
+          }
+        }
         emitTelemetry(channel, hlsRef.current, video);
         emitTracks(hlsRef.current, video);
       };
@@ -376,6 +437,7 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       video.addEventListener('playing', onPlaying);
       video.addEventListener('pause', onPause);
       video.addEventListener('ended', onEnded);
+      video.addEventListener('timeupdate', onTimeUpdate);
       video.addEventListener('waiting', onWaiting);
       video.addEventListener('error', onVideoError);
 
@@ -500,12 +562,14 @@ export const VideoPlayer = React.forwardRef<VideoPlayerHandle, VideoPlayerProps>
       }
 
       return () => {
+        flushProgress(true);
         cancelled = true;
         clearTimers();
         video.removeEventListener('loadedmetadata', onLoadedMetadata);
         video.removeEventListener('playing', onPlaying);
         video.removeEventListener('pause', onPause);
         video.removeEventListener('ended', onEnded);
+        video.removeEventListener('timeupdate', onTimeUpdate);
         video.removeEventListener('waiting', onWaiting);
         video.removeEventListener('error', onVideoError);
         destroyHls();

@@ -61,7 +61,7 @@ function detectContentKindWithEp(
 ): { kind: ContentKind; epMeta: ReturnType<typeof parseEpisodeMetadata> } {
   // 1. Authoritative Xtream / IPTV URL paths (fastest check — skips regexes for 99% of XUI/Xtream items!)
   if (urlLowerNoQuery.indexOf('/series/') !== -1) {
-    return { kind: 'series', epMeta: parseEpisodeMetadata(name) };
+    return { kind: 'series', epMeta: parseEpisodeMetadata(name, true) };
   }
   if (urlLowerNoQuery.indexOf('/movie/') !== -1) {
     return { kind: 'movie', epMeta: null };
