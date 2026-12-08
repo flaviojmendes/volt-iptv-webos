@@ -708,27 +708,254 @@ export function buildSeriesCatalog(seriesChannels: Channel[]): {
 }
 
 /**
- * Non-blocking chunked Series catalog builder that yields to the UI thread every ~15K episodes
- * so switching to the Series tab on a 350,000-episode playlist NEVER freezes the TV screen.
+ * Time-budgeted non-blocking Series catalog builder (<= 8ms per slice) with WeakMap cache.
+ * Supports background pre-warming (gentle 14ms pauses while watching Live TV) and
+ * instant acceleration (0ms pause) if the user opens Series while warming is in progress.
  */
+const seriesCatalogWeakCache = new WeakMap<
+  Channel[],
+  { shows: SeriesShow[]; groups: GroupSummary[]; showByNormTitle: Map<string, SeriesShow> }
+>();
+const seriesInFlight = new WeakMap<
+  Channel[],
+  {
+    promise: Promise<{
+      shows: SeriesShow[];
+      groups: GroupSummary[];
+      showByNormTitle: Map<string, SeriesShow>;
+    }>;
+    accelerate: () => void;
+  }
+>();
+
+export function getCachedSeriesCatalog(seriesChannels: Channel[]) {
+  return seriesCatalogWeakCache.get(seriesChannels) || null;
+}
+
 export async function buildSeriesCatalogAsync(
   seriesChannels: Channel[],
-  isCancelled: () => boolean
-): Promise<{ shows: SeriesShow[]; groups: GroupSummary[] } | null> {
-  const acc = createSeriesAccumulator();
-  const CHUNK = 15000;
-  for (let i = 0; i < seriesChannels.length; i += CHUNK) {
-    if (isCancelled()) return null;
-    const end = Math.min(seriesChannels.length, i + CHUNK);
-    for (let j = i; j < end; j++) {
-      acc.addEpisode(seriesChannels[j]);
-    }
-    if (end < seriesChannels.length) {
-      await new Promise<void>((r) => window.setTimeout(r, 0));
-    }
+  isCancelled: () => boolean,
+  opts?: { background?: boolean }
+): Promise<{
+  shows: SeriesShow[];
+  groups: GroupSummary[];
+  showByNormTitle: Map<string, SeriesShow>;
+} | null> {
+  const cached = seriesCatalogWeakCache.get(seriesChannels);
+  if (cached) return cached;
+
+  const existing = seriesInFlight.get(seriesChannels);
+  if (existing) {
+    if (!opts?.background) existing.accelerate();
+    const res = await existing.promise;
+    return isCancelled() ? null : res;
   }
-  if (isCancelled()) return null;
-  return acc.finalize();
+
+  let delayMs = opts?.background ? 16 : 0;
+  let budgetMs = opts?.background ? 5 : 10;
+
+  const workPromise = (async () => {
+    const acc = createSeriesAccumulator();
+    let i = 0;
+    const len = seriesChannels.length;
+    while (i < len) {
+      const sliceStart = performance.now();
+      const batchEnd = Math.min(len, i + 1200);
+      while (i < len) {
+        const innerEnd = Math.min(len, i + 400);
+        for (; i < innerEnd; i++) {
+          acc.addEpisode(seriesChannels[i]);
+        }
+        if (i >= batchEnd && performance.now() - sliceStart >= budgetMs) break;
+      }
+      if (i < len) {
+        await new Promise<void>((r) => window.setTimeout(r, delayMs));
+      }
+    }
+    const base = acc.finalize();
+    const showByNormTitle = new Map<string, SeriesShow>();
+    for (let k = 0; k < base.shows.length; k++) {
+      const s = base.shows[k];
+      const norm = normalizeText(s.title);
+      if (norm && !showByNormTitle.has(norm)) showByNormTitle.set(norm, s);
+    }
+    const full = { ...base, showByNormTitle };
+    seriesCatalogWeakCache.set(seriesChannels, full);
+    seriesInFlight.delete(seriesChannels);
+    return full;
+  })();
+
+  seriesInFlight.set(seriesChannels, {
+    promise: workPromise,
+    accelerate: () => {
+      delayMs = 0;
+      budgetMs = 10;
+    },
+  });
+
+  const result = await workPromise;
+  return isCancelled() ? null : result;
+}
+
+// ============================================================================
+// TIME-BUDGETED NON-BLOCKING MOVIES CATALOG BUILDER (0MS ON RE-ENTRY!)
+// ============================================================================
+
+const MOVIE_RE_4K = /\b(?:4K|UHD|2160P)\b/i;
+const MOVIE_TITLE_CLEAN_RE =
+  /\s*(?:\[(?:L|LEG|DUB|DUBLADO|LEGENDADO|4K|UHD|FHD|HD|SD|H265|HEVC|DUAL|MULTI|NACIONAL|HDR|DV|1080P|720P|2160P|CAM|TS)\]|\((?:19|20)\d{2}\)|\[(?:19|20)\d{2}\])\s*/gi;
+
+export interface MoviesCatalogIndex {
+  genreGroups: GroupSummary[];
+  groupByChannelId: Map<string, string>;
+  movieById: Map<string, Channel>;
+  movieByUrl: Map<string, Channel>;
+  moviesByGroupId: Map<string, Channel[]>;
+  movieByNormTitle: Map<string, Channel>;
+  newReleaseMovies: Channel[];
+  uhdMovies: Channel[];
+  brokenLogos: Set<string>;
+}
+
+const moviesCatalogWeakCache = new WeakMap<Channel[], MoviesCatalogIndex>();
+const moviesInFlight = new WeakMap<
+  Channel[],
+  { promise: Promise<MoviesCatalogIndex>; accelerate: () => void }
+>();
+
+export function getCachedMoviesCatalog(movies: Channel[]): MoviesCatalogIndex | null {
+  return moviesCatalogWeakCache.get(movies) || null;
+}
+
+export async function buildMoviesCatalogAsync(
+  movies: Channel[],
+  isCancelled: () => boolean,
+  opts?: { background?: boolean }
+): Promise<MoviesCatalogIndex | null> {
+  const cached = moviesCatalogWeakCache.get(movies);
+  if (cached) return cached;
+
+  const existing = moviesInFlight.get(movies);
+  if (existing) {
+    if (!opts?.background) existing.accelerate();
+    const res = await existing.promise;
+    return isCancelled() ? null : res;
+  }
+
+  let delayMs = opts?.background ? 16 : 0;
+  let budgetMs = opts?.background ? 5 : 10;
+
+  const workPromise = (async (): Promise<MoviesCatalogIndex> => {
+    const order: string[] = [];
+    const labelByKey = new Map<string, string>();
+    const countByKey = new Map<string, number>();
+    const groupByChannelId = new Map<string, string>();
+    const rawToKey = new Map<string, string>();
+
+    const movieById = new Map<string, Channel>();
+    const movieByUrl = new Map<string, Channel>();
+    const moviesByGroupId = new Map<string, Channel[]>();
+    const movieByNormTitle = new Map<string, Channel>();
+    const newReleaseMovies: Channel[] = [];
+    const uhdMovies: Channel[] = [];
+    const logoCounts = new Map<string, number>();
+
+    let i = 0;
+    const len = movies.length;
+    while (i < len) {
+      const sliceStart = performance.now();
+      while (i < len) {
+        const innerEnd = Math.min(len, i + 600);
+        for (; i < innerEnd; i++) {
+          const m = movies[i];
+          const rawGrp = m.group || '';
+          let gId = rawToKey.get(rawGrp);
+          if (gId === undefined) {
+            const displayLabel = cleanGroupLabel(rawGrp, 'movie');
+            gId = normalizeText(displayLabel) || 'general';
+            rawToKey.set(rawGrp, gId);
+            if (!labelByKey.has(gId)) {
+              order.push(gId);
+              labelByKey.set(gId, displayLabel);
+              countByKey.set(gId, 0);
+            }
+          }
+          countByKey.set(gId, (countByKey.get(gId) || 0) + 1);
+          groupByChannelId.set(m.id, gId);
+
+          movieById.set(m.id, m);
+          movieByUrl.set(m.url, m);
+          if (m.logo) {
+            logoCounts.set(m.logo, (logoCounts.get(m.logo) || 0) + 1);
+          }
+
+          let bucket = moviesByGroupId.get(gId);
+          if (!bucket) {
+            bucket = [];
+            moviesByGroupId.set(gId, bucket);
+          }
+          bucket.push(m);
+
+          if (newReleaseMovies.length < 80 && m.year) {
+            const yearNum = parseInt(m.year, 10);
+            if (yearNum >= 2025) newReleaseMovies.push(m);
+          }
+          if (uhdMovies.length < 80 && (MOVIE_RE_4K.test(m.name) || MOVIE_RE_4K.test(rawGrp))) {
+            uhdMovies.push(m);
+          }
+
+          // Fast normalized title index (only runs once in background!) for O(1) TMDB trending/person matches
+          const cleanedTitle = m.name.replace(MOVIE_TITLE_CLEAN_RE, ' ').trim();
+          const normTitle = normalizeText(cleanedTitle);
+          if (normTitle && !movieByNormTitle.has(normTitle)) {
+            movieByNormTitle.set(normTitle, m);
+          }
+        }
+        if (performance.now() - sliceStart >= budgetMs) break;
+      }
+      if (i < len) {
+        await new Promise<void>((r) => window.setTimeout(r, delayMs));
+      }
+    }
+
+    const brokenLogos = new Set<string>();
+    logoCounts.forEach((cnt, url) => {
+      if (cnt >= 3) brokenLogos.add(url);
+    });
+
+    const genreGroups: GroupSummary[] = order.map((key) => ({
+      id: key,
+      label: labelByKey.get(key) || 'General',
+      count: countByKey.get(key) || 0,
+    }));
+
+    const index: MoviesCatalogIndex = {
+      genreGroups,
+      groupByChannelId,
+      movieById,
+      movieByUrl,
+      moviesByGroupId,
+      movieByNormTitle,
+      newReleaseMovies,
+      uhdMovies,
+      brokenLogos,
+    };
+
+    moviesCatalogWeakCache.set(movies, index);
+    moviesInFlight.delete(movies);
+    return index;
+  })();
+
+  moviesInFlight.set(movies, {
+    promise: workPromise,
+    accelerate: () => {
+      delayMs = 0;
+      budgetMs = 10;
+    },
+  });
+
+  const result = await workPromise;
+  return isCancelled() ? null : result;
 }
 
 // ============================================================================

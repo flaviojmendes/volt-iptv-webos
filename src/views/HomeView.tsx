@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import { Channel, EpgProgram, SeriesShow, WatchProgressEntry } from '../types/iptv';
 import { getChannelNowNext } from '../utils/epg';
-import { cleanGroupLabel, normalizeText } from '../utils/catalog';
+import { cleanGroupLabel, getCachedMoviesCatalog, normalizeText } from '../utils/catalog';
 import { formatPlaybackTime, formatTimeLeft } from '../storage/db';
-import { cleanSearchTitle, TrendingCatalogData } from '../services/metadata';
+import { TrendingCatalogData } from '../services/metadata';
 import { BrutalButton, ChannelLogoBadge } from '../components/BrutalUI';
 import { useFocusable } from '../navigation/SpatialNavigation';
 
@@ -299,28 +299,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return out;
   }, [favoritesSet, seriesShows, channelById, onOpenMovie, onOpenSeriesShow, onTuneChannel]);
 
-  // 4. TMDB Trending & Top Rated Matched Inside User's Own Playlist
+  // 4. O(1) TMDB Trending & Top Rated lookup using pre-warmed movie index (zero main-thread freeze!)
   const trendingMatches = useMemo(() => {
-    if (!trendingData || movies.length === 0) return [];
-    const targetMap = new Map<string, { rating?: number }>();
+    const cachedIdx = getCachedMoviesCatalog(movies);
+    if (!trendingData || !cachedIdx || cachedIdx.movieByNormTitle.size === 0) return [];
     const combined = [...trendingData.movies, ...trendingData.topRatedMovies];
-    for (let i = 0; i < combined.length; i++) {
-      const item = combined[i];
-      if (item.title) targetMap.set(normalizeText(item.title), { rating: item.rating });
-      if (item.originalTitle) {
-        targetMap.set(normalizeText(item.originalTitle), { rating: item.rating });
-      }
-    }
-
     const matched: Array<{ movie: Channel; rating?: number }> = [];
     const seen = new Set<string>();
-    for (let i = 0; i < movies.length && matched.length < 18; i++) {
-      const m = movies[i];
-      const norm = normalizeText(cleanSearchTitle(m.name));
-      const hit = targetMap.get(norm);
-      if (hit && !seen.has(norm)) {
-        seen.add(norm);
-        matched.push({ movie: m, rating: hit.rating });
+    for (let i = 0; i < combined.length && matched.length < 18; i++) {
+      const item = combined[i];
+      const m =
+        (item.title && cachedIdx.movieByNormTitle.get(normalizeText(item.title))) ||
+        (item.originalTitle && cachedIdx.movieByNormTitle.get(normalizeText(item.originalTitle))) ||
+        null;
+      if (m && !seen.has(m.id)) {
+        seen.add(m.id);
+        matched.push({ movie: m, rating: item.rating });
       }
     }
     return matched;

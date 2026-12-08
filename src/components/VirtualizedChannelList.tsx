@@ -191,6 +191,7 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(640);
   const pendingFocusIdRef = useRef<string | null>(null);
+  const lastRowBucketRef = useRef<number>(0);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -248,19 +249,26 @@ export const VirtualizedChannelList: React.FC<VirtualizedChannelListProps> = ({
       const targetBottom = targetTop + ROW_HEIGHT;
 
       if (el) {
+        const onRowScroll = (top: number) => {
+          const bucket = Math.floor(top / ROW_HEIGHT);
+          if (bucket !== lastRowBucketRef.current) {
+            lastRowBucketRef.current = bucket;
+            setScrollTop(top);
+          }
+        };
         if (targetTop < el.scrollTop + 20) {
           const nextScroll = Math.max(0, targetTop - 20);
           smoothScrollTo(el, {
             top: nextScroll,
-            durationMs: 145,
-            onUpdate: (top) => setScrollTop(top),
+            durationMs: 135,
+            onUpdate: onRowScroll,
           });
         } else if (targetBottom > el.scrollTop + viewportHeight - 20) {
           const nextScroll = Math.max(0, targetBottom - viewportHeight + 24);
           smoothScrollTo(el, {
             top: nextScroll,
-            durationMs: 145,
-            onUpdate: (top) => setScrollTop(top),
+            durationMs: 135,
+            onUpdate: onRowScroll,
           });
         }
       }

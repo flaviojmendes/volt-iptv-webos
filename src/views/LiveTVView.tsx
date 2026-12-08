@@ -142,6 +142,7 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
   const [telemetry, setTelemetry] = useState<StreamTelemetry | null>(null);
 
   const playerRef = useRef<VideoPlayerHandle | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -236,20 +237,28 @@ export const LiveTVView: React.FC<LiveTVViewProps> = ({
     isGroupCurrentlyLocked,
   ]);
 
+  // Debounce React highlight state by 120ms so rapid D-Pad channel surfing runs at 0 React renders (60fps!)
   const handleHighlightChannel = useCallback((ch: Channel) => {
-    startTransition(() => {
-      setHighlightedChannel(ch);
-    });
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      startTransition(() => {
+        setHighlightedChannel(ch);
+      });
+    }, 120);
+
     if (debounceTimerRef.current !== null) {
       window.clearTimeout(debounceTimerRef.current);
     }
     debounceTimerRef.current = window.setTimeout(() => {
       setPreviewChannel(ch);
-    }, 600);
+    }, 580);
   }, []);
 
   useEffect(() => {
     return () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
       if (debounceTimerRef.current !== null) window.clearTimeout(debounceTimerRef.current);
     };
   }, []);

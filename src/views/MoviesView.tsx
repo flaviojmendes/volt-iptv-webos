@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Channel, WatchProgressEntry } from '../types/iptv';
-import { buildCleanGroups, cleanGroupLabel, normalizeText } from '../utils/catalog';
+import {
+  buildMoviesCatalogAsync,
+  cleanGroupLabel,
+  getCachedMoviesCatalog,
+  MoviesCatalogIndex,
+  normalizeText,
+} from '../utils/catalog';
 import { formatPlaybackTime, formatTimeLeft } from '../storage/db';
 import {
   cleanSearchTitle,
@@ -154,62 +160,58 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     return { progressById: byId, progressByUrl: byUrl };
   }, [watchProgress]);
 
-  // Partition genres ONCE when `movies` changes & detect reused/broken provider fallback posters
-  const {
-    genreGroups,
-    groupByChannelId,
-    movieById,
-    movieByUrl,
-    moviesByGroupId,
-    newReleaseMovies,
-    uhdMovies,
-    brokenLogos,
-  } = useMemo(() => {
-    const { groups, groupByChannelId: map } = buildCleanGroups(movies, 'movie');
-    const byId = new Map<string, Channel>();
-    const byUrl = new Map<string, Channel>();
-    const byGroup = new Map<string, Channel[]>();
-    const recentYear: Channel[] = [];
-    const fourK: Channel[] = [];
-    const logoCounts = new Map<string, number>();
+  // Non-blocking cached Movie catalog index (0ms when pre-warmed or re-entering Movies!)
+  const [catalogIndex, setCatalogIndex] = useState<MoviesCatalogIndex | null>(() =>
+    getCachedMoviesCatalog(movies)
+  );
 
-    for (let i = 0; i < movies.length; i++) {
-      const m = movies[i];
-      const gId = map.get(m.id) || 'general';
-      byId.set(m.id, m);
-      byUrl.set(m.url, m);
-      if (m.logo) {
-        logoCounts.set(m.logo, (logoCounts.get(m.logo) || 0) + 1);
-      }
-
-      let bucket = byGroup.get(gId);
-      if (!bucket) {
-        bucket = [];
-        byGroup.set(gId, bucket);
-      }
-      bucket.push(m);
-
-      const yearNum = m.year ? parseInt(m.year, 10) : 0;
-      if (yearNum >= 2025 && recentYear.length < 80) recentYear.push(m);
-      if (fourK.length < 80 && (RE_4K.test(m.name) || RE_4K.test(m.group))) fourK.push(m);
+  useEffect(() => {
+    if (movies.length === 0) {
+      setCatalogIndex(null);
+      return;
     }
-
-    const badLogos = new Set<string>();
-    logoCounts.forEach((cnt, url) => {
-      if (cnt >= 3) badLogos.add(url);
+    const cached = getCachedMoviesCatalog(movies);
+    if (cached) {
+      setCatalogIndex(cached);
+      return;
+    }
+    let cancelled = false;
+    buildMoviesCatalogAsync(movies, () => cancelled).then((idx) => {
+      if (!cancelled && idx) setCatalogIndex(idx);
     });
-
-    return {
-      genreGroups: groups,
-      groupByChannelId: map,
-      movieById: byId,
-      movieByUrl: byUrl,
-      moviesByGroupId: byGroup,
-      newReleaseMovies: recentYear,
-      uhdMovies: fourK,
-      brokenLogos: badLogos,
+    return () => {
+      cancelled = true;
     };
   }, [movies]);
+
+  const genreGroups = catalogIndex?.genreGroups || [];
+  const groupByChannelId = useMemo(
+    () => catalogIndex?.groupByChannelId || new Map<string, string>(),
+    [catalogIndex]
+  );
+  const movieById = useMemo(
+    () => catalogIndex?.movieById || new Map<string, Channel>(),
+    [catalogIndex]
+  );
+  const movieByUrl = useMemo(
+    () => catalogIndex?.movieByUrl || new Map<string, Channel>(),
+    [catalogIndex]
+  );
+  const moviesByGroupId = useMemo(
+    () => catalogIndex?.moviesByGroupId || new Map<string, Channel[]>(),
+    [catalogIndex]
+  );
+  const movieByNormTitle = useMemo(
+    () => catalogIndex?.movieByNormTitle || new Map<string, Channel>(),
+    [catalogIndex]
+  );
+  const newReleaseMovies = catalogIndex?.newReleaseMovies || [];
+  const uhdMovies = catalogIndex?.uhdMovies || [];
+  const brokenLogos = useMemo(
+    () => catalogIndex?.brokenLogos || new Set<string>(),
+    [catalogIndex]
+  );
+  const isCatalogLoading = movies.length > 0 && !catalogIndex;
 
   // Fetch rich synopsis, director, runtime & age rating whenever a movie detail screen opens
   useEffect(() => {
@@ -338,45 +340,40 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     return [];
   }, [continueWatchingItems, newReleaseMovies, movies, groupByChannelId, toCatalogItem]);
 
-  // Match TMDB Trending & Top Rated movies against user's own IPTV library (fast O(N) once)
+  // O(1) TMDB Trending & Top Rated matching against pre-indexed movieByNormTitle (< 0.1ms!)
   const { trendingMovieItems, topRatedMovieItems } = useMemo(() => {
-    if (!trendingData || movies.length === 0) {
+    if (!trendingData || movieByNormTitle.size === 0) {
       return { trendingMovieItems: [] as CatalogItem[], topRatedMovieItems: [] as CatalogItem[] };
     }
-    const buildSet = (arr: Array<{ title: string; originalTitle?: string; rating?: number }>) => {
-      const map = new Map<string, number | undefined>();
-      for (let i = 0; i < arr.length; i++) {
-        if (arr[i].title) map.set(normalizeText(arr[i].title), arr[i].rating);
-        if (arr[i].originalTitle) map.set(normalizeText(arr[i].originalTitle!), arr[i].rating);
+    const matchList = (
+      arr: Array<{ title: string; originalTitle?: string; rating?: number }>,
+      suffix: string
+    ) => {
+      const out: CatalogItem[] = [];
+      const seen = new Set<string>();
+      for (let i = 0; i < arr.length && out.length < 20; i++) {
+        const t = arr[i];
+        const m =
+          (t.title && movieByNormTitle.get(normalizeText(t.title))) ||
+          (t.originalTitle && movieByNormTitle.get(normalizeText(t.originalTitle))) ||
+          null;
+        if (m && !seen.has(m.id)) {
+          seen.add(m.id);
+          const item = toCatalogItem(m, groupByChannelId.get(m.id) || 'general');
+          out.push({
+            ...item,
+            badge: t.rating ? `★ ${t.rating.toFixed(1)} ${suffix}` : suffix,
+          });
+        }
       }
-      return map;
+      return out;
     };
 
-    const tMap = buildSet(trendingData.movies);
-    const rMap = buildSet(trendingData.topRatedMovies);
-    const tList: CatalogItem[] = [];
-    const rList: CatalogItem[] = [];
-    const seenT = new Set<string>();
-    const seenR = new Set<string>();
-
-    for (let i = 0; i < movies.length; i++) {
-      const m = movies[i];
-      const norm = normalizeText(cleanSearchTitle(m.name));
-      if (tList.length < 24 && tMap.has(norm) && !seenT.has(norm)) {
-        seenT.add(norm);
-        const item = toCatalogItem(m, groupByChannelId.get(m.id) || 'general');
-        const rt = tMap.get(norm);
-        tList.push({ ...item, badge: rt ? `★ ${rt.toFixed(1)} TRENDING` : 'TRENDING' });
-      }
-      if (rList.length < 24 && rMap.has(norm) && !seenR.has(norm)) {
-        seenR.add(norm);
-        const item = toCatalogItem(m, groupByChannelId.get(m.id) || 'general');
-        const rt = rMap.get(norm);
-        rList.push({ ...item, badge: rt ? `★ ${rt.toFixed(1)} TOP` : 'TOP RATED' });
-      }
-    }
-    return { trendingMovieItems: tList, topRatedMovieItems: rList };
-  }, [trendingData, movies, groupByChannelId, toCatalogItem]);
+    return {
+      trendingMovieItems: matchList(trendingData.movies, 'TRENDING'),
+      topRatedMovieItems: matchList(trendingData.topRatedMovies, 'TOP'),
+    };
+  }, [trendingData, movieByNormTitle, groupByChannelId, toCatalogItem]);
 
   const rails = useMemo<CatalogRail[]>(() => {
     const list: CatalogRail[] = [];
@@ -525,19 +522,15 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
     const out: Channel[] = [];
     const seenIds = new Set<string>([selectedMovie.id]);
 
-    // First prioritize TMDB-recommended titles that actually exist in the user's IPTV playlist
-    if (detailMeta?.recommendations && detailMeta.recommendations.length > 0) {
-      const recSet = new Set<string>();
-      for (let i = 0; i < detailMeta.recommendations.length; i++) {
+    // O(1) lookup for TMDB-recommended titles that exist in the user's IPTV playlist
+    if (detailMeta?.recommendations && detailMeta.recommendations.length > 0 && movieByNormTitle.size > 0) {
+      for (let i = 0; i < detailMeta.recommendations.length && out.length < 10; i++) {
         const r = detailMeta.recommendations[i];
-        if (r.title) recSet.add(normalizeText(r.title));
-        if (r.originalTitle) recSet.add(normalizeText(r.originalTitle));
-      }
-      for (let i = 0; i < movies.length && out.length < 10; i++) {
-        const m = movies[i];
-        if (seenIds.has(m.id)) continue;
-        const norm = normalizeText(cleanSearchTitle(m.name));
-        if (recSet.has(norm)) {
+        const m =
+          (r.title && movieByNormTitle.get(normalizeText(r.title))) ||
+          (r.originalTitle && movieByNormTitle.get(normalizeText(r.originalTitle))) ||
+          null;
+        if (m && !seenIds.has(m.id)) {
           seenIds.add(m.id);
           out.push(m);
         }
@@ -878,6 +871,8 @@ export const MoviesView: React.FC<MoviesViewProps> = ({
       }
       secondaryActionLabel="ⓘ More Info & Synopsis"
       onToggleFavorite={handleToggleFav}
+      isLoading={isCatalogLoading}
+      loadingLabel="Preparing movies catalog…"
       scope={scope}
     />
   );

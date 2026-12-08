@@ -509,6 +509,8 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
   const [previewMuted, setPreviewMuted] = useState(true);
 
   const previewTimerRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const lastGridRowRef = useRef<number>(0);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [gridScrollTop, setGridScrollTop] = useState(0);
   const [gridViewportH, setGridViewportH] = useState(600);
@@ -520,6 +522,10 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
     if (previewTimerRef.current !== null) {
       window.clearTimeout(previewTimerRef.current);
       previewTimerRef.current = null;
+    }
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
     }
   }, []);
 
@@ -577,12 +583,15 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Debounce Hero highlight by 150ms so gliding Left/Right across movies runs with 0 React re-renders!
   const handleCardHoverOrFocus = useCallback(
     (item: CatalogItem, cardKey: string) => {
-      startTransition(() => {
-        setHighlighted(item);
-      });
       clearPreviewTimer();
+      highlightTimerRef.current = window.setTimeout(() => {
+        startTransition(() => {
+          setHighlighted(item);
+        });
+      }, 150);
       // Immediately pause any other active trailer so we never overlap decoders
       setTrailerTarget((prev) =>
         prev?.mode === 'card' && prev.cardKey === cardKey ? prev : null
@@ -670,19 +679,26 @@ export const NetflixCatalog: React.FC<NetflixCatalogProps> = ({
       if (el) {
         const top = targetRow * gridRowHeight;
         const bottom = top + gridRowHeight;
+        const onRowUpdate = (t: number) => {
+          const row = Math.floor(t / gridRowHeight);
+          if (row !== lastGridRowRef.current) {
+            lastGridRowRef.current = row;
+            setGridScrollTop(t);
+          }
+        };
         if (top < el.scrollTop + 20) {
           const next = Math.max(0, top - 20);
           smoothScrollTo(el, {
             top: next,
-            durationMs: 165,
-            onUpdate: (t) => setGridScrollTop(t),
+            durationMs: 145,
+            onUpdate: onRowUpdate,
           });
         } else if (bottom > el.scrollTop + gridViewportH - 20) {
           const next = Math.max(0, bottom - gridViewportH + 24);
           smoothScrollTo(el, {
             top: next,
-            durationMs: 165,
-            onUpdate: (t) => setGridScrollTop(t),
+            durationMs: 145,
+            onUpdate: onRowUpdate,
           });
         }
       }

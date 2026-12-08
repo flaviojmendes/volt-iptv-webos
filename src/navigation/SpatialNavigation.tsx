@@ -114,15 +114,14 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
       g.style.opacity = '0';
       return;
     }
-    if (immediate) {
-      g.style.transition = 'none';
-    } else {
-      g.style.transition =
-        'transform 185ms cubic-bezier(0.22, 1, 0.36, 1), width 185ms cubic-bezier(0.22, 1, 0.36, 1), height 185ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease-out';
-    }
-    g.style.transform = `translate3d(${Math.round(r.left) - 2}px, ${Math.round(r.top) - 2}px, 0)`;
+    // CRITICAL for LG webOS 60fps: NEVER transition width/height (triggers 60fps CPU layout reflow!).
+    // Set width/height instantly and glide ONLY GPU-composited transform + opacity.
+    g.style.transition = immediate
+      ? 'none'
+      : 'transform 145ms cubic-bezier(0.22, 1, 0.36, 1), opacity 110ms ease-out';
     g.style.width = `${Math.round(r.width) + 4}px`;
     g.style.height = `${Math.round(r.height) + 4}px`;
+    g.style.transform = `translate3d(${Math.round(r.left) - 2}px, ${Math.round(r.top) - 2}px, 0)`;
     g.style.opacity = '1';
   }, []);
 
@@ -162,13 +161,12 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
     hideGlider();
   }, [activeScope, hideGlider]);
 
-  // Keep glider aligned on scroll / resize without blocking the scroll thread
+  // Hide glider cleanly during manual scroll and re-sync only on resize (zero scroll-tick layout thrashing!)
   useEffect(() => {
-    let scrollRaf: number | null = null;
-    const onViewportChange = () => {
-      if (scrollRaf !== null) return;
-      scrollRaf = window.requestAnimationFrame(() => {
-        scrollRaf = null;
+    let resizeTimer: number | null = null;
+    const onResize = () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
         const curId = focusedIdRef.current;
         const curNode = curId ? nodesRef.current.get(curId) : null;
         if (curNode?.el && (curNode.scope || 'root') === scopeRef.current) {
@@ -176,14 +174,12 @@ export const SpatialNavigationProvider: React.FC<SpatialProviderProps> = ({
         } else {
           hideGlider();
         }
-      });
+      }, 120);
     };
-    window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
-    window.addEventListener('resize', onViewportChange, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
     return () => {
-      if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf);
-      window.removeEventListener('scroll', onViewportChange, { capture: true });
-      window.removeEventListener('resize', onViewportChange);
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      window.removeEventListener('resize', onResize);
     };
   }, [syncGliderToElement, hideGlider]);
 
